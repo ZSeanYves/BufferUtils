@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "ZSeanYves/bufferutils/examples"
 
 import {
@@ -8,7 +8,7 @@ import {
 }
 
 // Values
-pub async fn async_copy_example(StringView, StringView) -> Int
+pub async fn async_copy_example(StringView, StringView) -> Int64
 
 pub fn parse_lines_example(Bytes) -> Array[String] raise @io.IoError
 

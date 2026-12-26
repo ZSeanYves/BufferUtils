@@ -40,6 +40,7 @@ buffer	BytesCursor	src/buffer/buffer_test.mbt
 buffer	BytesMut	src/buffer/buffer_test.mbt
 buffer	SharedBytes	src/buffer/buffer_test.mbt
 buffer	SharedBytesSplit	src/buffer/buffer_test.mbt
+buffer	SharedStorage	src/buffer/buffer_test.mbt
 io	BufMutWriterAdapter	src/io/io_test.mbt
 io	BufRead	src/io/io_test.mbt
 io	BufReader	src/io/io_test.mbt
@@ -83,7 +84,10 @@ io	write_all_vectored	src/io/io_test.mbt
 io	write_shared	src/io/io_test.mbt
 native	MappedBytes	src/native/native_test.mbt
 native	NativeFile	src/native/native_test.mbt
+native	NativeFileHandle	src/native/native_wbtest.mbt
+native	NativeMappedHandle	src/native/native_wbtest.mbt
 native	NativeOpenOptions	src/native/native_test.mbt
+native	NativeSocketHandle	src/native/native_wbtest.mbt
 native	NativeTcpListener	src/native/native_test.mbt
 native	NativeTcpStream	src/native/native_test.mbt
 native	SocketAddress	src/native/native_test.mbt

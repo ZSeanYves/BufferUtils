@@ -13,7 +13,8 @@ must be reviewable and revertible without reverting unrelated test or CI work.
 
 ## Current state
 
-- Source version is `0.40.0-rc.2`.
+- Source version is `0.40.0-rc.3`. See the [rc.3 audit](RC3.md) for the
+  current local checks. Earlier CI runs below refer to their original commits.
 - `SharedBytes` is an immutable `#valtype`; `BytesCursor` owns consumption.
 - `BytesMut::freeze` provides immutable snapshots and COW detachment.
 - `io` and `async_io` implement short-progress, EOF, interruption, write-zero,

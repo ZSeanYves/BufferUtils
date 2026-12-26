@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.40.0-rc.3
+
+- Migrated to `moonbitlang/core/async`, removed the standalone async module,
+  updated MoonBit tooling and `moonbitlang/x` to 0.5.10, and refreshed the
+  locked Rust comparison and CI actions.
+- Widened async copy totals and I/O failure progress to `Int64`. The size of
+  a single in-memory buffer remains limited by `Int32`.
+- Added native immutable byte adoption, shared memory and duplex transfers,
+  and direct mapped-range writes to blocking files and TCP streams.
+- Removed unaligned integer loads from cursor decoding. Added the buffer
+  package to sanitizer runs and tested both byte orders at all offsets.
+- Isolated mutable callbacks, recovered buffers and queued duplex writes
+  from later mutation. Corrected empty reads, interrupted I/O, range checks
+  and cancellation between short writes.
+- Protected file copies against self-truncation, flushed async copies at
+  EOF, and fixed closed mmap, socket shutdown and vectored I/O edge cases.
+- See [migration notes](docs/MIGRATION.md) for observable behavior changes.
+
 ## v0.40.0-rc.2
 
 ### Added

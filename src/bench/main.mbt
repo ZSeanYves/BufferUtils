@@ -23,7 +23,7 @@ let shared_iterations_path = ".tmp/bufferutils-bench/shared-iterations.csv"
 let benchmark_keeper : @mbench.Bench = @mbench.Bench()
 
 ///|
-let bench_sizes : Array[Int] = [1024, 1024 * 1024]
+let bench_sizes : Array[Int32] = [1024, 1024 * 1024]
 
 ///|
 struct BenchCounters {
@@ -42,14 +42,14 @@ struct PreparedRun {
 ///|
 struct BenchmarkCase {
   name : String
-  size : Int
+  size : Int32
   bytes_per_iteration : Int64
-  prepare : (Int) -> PreparedRun raise
+  prepare : (Int32) -> PreparedRun raise
 }
 
 ///|
 struct BenchStats {
-  iterations : Int
+  iterations : Int32
   median_us : Double
   p95_us : Double
   counters : BenchCounters
@@ -59,18 +59,18 @@ struct BenchStats {
 ///|
 struct CyclingReader {
   data : FixedArray[Byte]
-  mut position : Int
-  mut calls : Int
+  mut position : Int32
+  mut calls : Int32
   mut bytes : Int64
 }
 
 ///|
 fn CyclingReader::new(data : FixedArray[Byte]) -> CyclingReader {
-  { data, position: 0, calls: 0, bytes: 0L }
+  { data, position: 0, calls: 0, bytes: 0L, }
 }
 
 ///|
-fn CyclingReader::calls(self : CyclingReader) -> Int {
+fn CyclingReader::calls(self : CyclingReader) -> Int32 {
   self.calls
 }
 
@@ -87,7 +87,7 @@ impl @io.Read for CyclingReader with fn read(self, dst, offset, length) {
   if self.position == self.data.length() {
     self.position = 0
   }
-  let count = Int::min(length, self.data.length() - self.position)
+  let count = Int32::min(length, self.data.length() - self.position)
   FixedArray::unsafe_blit(dst, offset, self.data, self.position, count)
   self.position += count
   self.calls += 1
@@ -98,14 +98,14 @@ impl @io.Read for CyclingReader with fn read(self, dst, offset, length) {
 ///|
 struct FiniteReader {
   data : FixedArray[Byte]
-  mut position : Int
-  mut calls : Int
+  mut position : Int32
+  mut calls : Int32
   mut bytes : Int64
 }
 
 ///|
 fn FiniteReader::new(data : FixedArray[Byte]) -> FiniteReader {
-  { data, position: 0, calls: 0, bytes: 0L }
+  { data, position: 0, calls: 0, bytes: 0L, }
 }
 
 ///|
@@ -115,7 +115,7 @@ fn FiniteReader::reset(self : FiniteReader) -> Unit {
 
 ///|
 impl @io.Read for FiniteReader with fn read(self, dst, offset, length) {
-  let count = Int::min(length, self.data.length() - self.position)
+  let count = Int32::min(length, self.data.length() - self.position)
   FixedArray::unsafe_blit(dst, offset, self.data, self.position, count)
   self.position += count
   self.calls += 1
@@ -125,17 +125,17 @@ impl @io.Read for FiniteReader with fn read(self, dst, offset, length) {
 
 ///|
 struct CountingWriter {
-  max_chunk : Int
+  max_chunk : Int32
   scratch : FixedArray[Byte]
-  mut calls : Int
+  mut calls : Int32
   mut bytes : Int64
-  mut checksum : Int
+  mut checksum : Int32
 }
 
 ///|
 fn CountingWriter::new(
-  max_chunk? : Int = 2147483647,
-  scratch_capacity? : Int = 8192,
+  max_chunk~ : Int32 = 2147483647,
+  scratch_capacity~ : Int32 = 8192,
 ) -> CountingWriter {
   {
     max_chunk,
@@ -148,7 +148,10 @@ fn CountingWriter::new(
 
 ///|
 impl @io.Write for CountingWriter with fn write(self, src, offset, length) {
-  let count = Int::min(length, Int::min(self.max_chunk, self.scratch.length()))
+  let count = Int32::min(
+    length,
+    Int32::min(self.max_chunk, self.scratch.length()),
+  )
   self.scratch.blit_from_bytes(0, src, offset, count)
   let mut checksum = self.checksum
   if count > 0 {
@@ -173,10 +176,10 @@ impl @io.Write for CountingWriter with fn flush(_self) {
 
 ///|
 impl @io.Write for CountingWriter with fn write_vectored(self, sources) {
-  let limit = Int::min(self.max_chunk, self.scratch.length())
+  let limit = Int32::min(self.max_chunk, self.scratch.length())
   let mut accepted = 0
   for source in sources {
-    let count = Int::min(source.len(), limit - accepted)
+    let count = Int32::min(source.len(), limit - accepted)
     if count > 0 {
       self.scratch.blit_from_bytes(
         accepted,
@@ -210,7 +213,7 @@ impl @io.Write for CountingWriter with fn is_write_vectored(_self) {
 }
 
 ///|
-fn CountingWriter::calls(self : CountingWriter) -> Int {
+fn CountingWriter::calls(self : CountingWriter) -> Int32 {
   self.calls
 }
 
@@ -231,19 +234,19 @@ fn ensure_bench_output_dir() -> Unit raise @fs.IOError {
 }
 
 ///|
-fn pattern_bytes(len : Int) -> Array[Byte] {
+fn pattern_bytes(len : Int32) -> Array[Byte] {
   Array::makei(len, i => (i % 251).to_byte())
 }
 
 ///|
 fn empty_counters() -> BenchCounters {
-  { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L }
+  { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L, }
 }
 
 ///|
 fn p95(samples : Array[Double]) -> Double {
   let index = (samples.length() * 95 + 99) / 100 - 1
-  samples[Int::max(0, Int::min(index, samples.length() - 1))]
+  samples[Int32::max(0, Int32::min(index, samples.length() - 1))]
 }
 
 ///|
@@ -257,7 +260,7 @@ fn median(samples : Array[Double]) -> Double {
 }
 
 ///|
-fn workload_multiplier(case : BenchmarkCase) -> Int {
+fn workload_multiplier(case : BenchmarkCase) -> Int32 {
   if case.name == "sync_vectored_bulk" {
     16
   } else if case.name == "sync_vectored_fallback" {
@@ -289,7 +292,7 @@ fn run_prepared(prepared : PreparedRun) -> Double raise {
 }
 
 ///|
-fn calibrate(case : BenchmarkCase, initial_iterations : Int) -> Int raise {
+fn calibrate(case : BenchmarkCase, initial_iterations : Int32) -> Int32 raise {
   let mut iterations = initial_iterations
   let mut elapsed = 0.0
   while elapsed < minimum_sample_us && iterations < maximum_iterations {
@@ -298,14 +301,14 @@ fn calibrate(case : BenchmarkCase, initial_iterations : Int) -> Int raise {
     ignore((prepared.observe)())
     (prepared.cleanup)()
     if elapsed < minimum_sample_us {
-      iterations = Int::min(maximum_iterations, iterations * 2)
+      iterations = Int32::min(maximum_iterations, iterations * 2)
     }
   }
   iterations
 }
 
 ///|
-fn measure_at(case : BenchmarkCase, iterations : Int) -> BenchStats raise {
+fn measure_at(case : BenchmarkCase, iterations : Int32) -> BenchStats raise {
   for _ in 0..<warmup_samples {
     let prepared = (case.prepare)(iterations)
     ignore(run_prepared(prepared))
@@ -333,19 +336,19 @@ fn measure_at(case : BenchmarkCase, iterations : Int) -> BenchStats raise {
 ///|
 fn measure_until_stable(
   case : BenchmarkCase,
-  iterations : Int,
+  iterations : Int32,
 ) -> BenchStats raise {
   let stats = measure_at(case, iterations)
   if stats.median_us >= minimum_sample_us || iterations >= maximum_iterations {
     stats
   } else {
-    measure_until_stable(case, Int::min(maximum_iterations, iterations * 2))
+    measure_until_stable(case, Int32::min(maximum_iterations, iterations * 2))
   }
 }
 
 ///|
-fn parse_positive_int(value : StringView) -> Int? {
-  let parsed : Int = @string.from_str(value) catch { _ => return None }
+fn parse_positive_int(value : StringView) -> Int32? {
+  let parsed : Int32 = @string.from_str(value) catch { _ => return None }
   if parsed > 0 {
     Some(parsed)
   } else {
@@ -354,7 +357,7 @@ fn parse_positive_int(value : StringView) -> Int? {
 }
 
 ///|
-fn forced_iterations(name : String, size : Int) -> Int? raise @fs.IOError {
+fn forced_iterations(name : String, size : Int32) -> Int32? raise @fs.IOError {
   if !@fs.path_exists(shared_iterations_path) {
     return None
   }
@@ -377,7 +380,10 @@ fn forced_iterations(name : String, size : Int) -> Int? raise @fs.IOError {
 }
 
 ///|
-fn measure(case : BenchmarkCase, initial_iterations : Int) -> BenchStats raise {
+fn measure(
+  case : BenchmarkCase,
+  initial_iterations : Int32,
+) -> BenchStats raise {
   match forced_iterations(case.name, case.size) {
     Some(iterations) if iterations <= maximum_iterations =>
       return measure_at(case, iterations)
@@ -385,7 +391,7 @@ fn measure(case : BenchmarkCase, initial_iterations : Int) -> BenchStats raise {
     None => ()
   }
   let calibrated = calibrate(case, initial_iterations)
-  let expanded = Int::min(
+  let expanded = Int32::min(
     maximum_iterations,
     calibrated * workload_multiplier(case),
   )
@@ -402,7 +408,11 @@ fn throughput(bytes : Int64, micros : Double) -> Double {
 }
 
 ///|
-fn print_result(case : BenchmarkCase, batch : Int, stats : BenchStats) -> Unit {
+fn print_result(
+  case : BenchmarkCase,
+  batch : Int32,
+  stats : BenchStats,
+) -> Unit {
   let bytes = case.bytes_per_iteration * stats.iterations.to_int64()
   println(
     "moonbit,\{case.name},\{case.size},\{batch},\{stats.iterations},\{stats.median_us},\{stats.p95_us},\{bytes},\{stats.counters.copied_bytes},\{stats.counters.underlying_calls},\{stats.counters.syscalls},\{throughput(bytes, stats.median_us)}",
@@ -427,7 +437,7 @@ fn append_auxiliary_rows(
   raw : StringBuilder,
   evidence : StringBuilder,
   case : BenchmarkCase,
-  batch : Int,
+  batch : Int32,
   stats : BenchStats,
 ) -> Unit {
   for index, elapsed in stats.samples {
@@ -441,7 +451,7 @@ fn append_auxiliary_rows(
 }
 
 ///|
-fn shared_clone_case(size : Int) -> BenchmarkCase {
+fn shared_clone_case(size : Int32) -> BenchmarkCase {
   let source = @buffer.SharedBytes::from_array(pattern_bytes(size)[:])
   {
     name: "buffer_shared_clone",
@@ -457,7 +467,7 @@ fn shared_clone_case(size : Int) -> BenchmarkCase {
         },
         observe: () => {
           benchmark_keeper.keep(sink.val.len())
-          { ..empty_counters(), copied_bytes: 0L }
+          { ..empty_counters(), copied_bytes: 0L, }
         },
         cleanup: () => (),
       }
@@ -466,7 +476,7 @@ fn shared_clone_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn shared_slice_case(size : Int) -> BenchmarkCase {
+fn shared_slice_case(size : Int32) -> BenchmarkCase {
   let source = @buffer.SharedBytes::from_array(pattern_bytes(size)[:])
   {
     name: "buffer_shared_slice",
@@ -482,7 +492,7 @@ fn shared_slice_case(size : Int) -> BenchmarkCase {
         },
         observe: () => {
           benchmark_keeper.keep(sink.val.len())
-          { ..empty_counters(), copied_bytes: 0L }
+          { ..empty_counters(), copied_bytes: 0L, }
         },
         cleanup: () => (),
       }
@@ -491,7 +501,7 @@ fn shared_slice_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn shared_split_case(size : Int) -> BenchmarkCase {
+fn shared_split_case(size : Int32) -> BenchmarkCase {
   let source = @buffer.SharedBytes::from_array(pattern_bytes(size)[:])
   {
     name: "buffer_shared_split",
@@ -507,7 +517,7 @@ fn shared_split_case(size : Int) -> BenchmarkCase {
         },
         observe: () => {
           benchmark_keeper.keep(sink.val.len())
-          { ..empty_counters(), copied_bytes: 0L }
+          { ..empty_counters(), copied_bytes: 0L, }
         },
         cleanup: () => (),
       }
@@ -516,7 +526,7 @@ fn shared_split_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn freeze_case(size : Int) -> BenchmarkCase {
+fn freeze_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   {
     name: "buffer_freeze",
@@ -535,7 +545,7 @@ fn freeze_case(size : Int) -> BenchmarkCase {
         },
         observe: () => {
           ignore(sink.val)
-          { ..empty_counters(), copied_bytes: 0L }
+          { ..empty_counters(), copied_bytes: 0L, }
         },
         cleanup: () => (),
       }
@@ -544,7 +554,7 @@ fn freeze_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn cow_case(size : Int) -> BenchmarkCase {
+fn cow_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   {
     name: "buffer_cow_mutation",
@@ -568,7 +578,7 @@ fn cow_case(size : Int) -> BenchmarkCase {
           }
           detached.val = true
         },
-        observe: () => { ..empty_counters(), copied_bytes: copied.val },
+        observe: () => { ..empty_counters(), copied_bytes: copied.val, },
         cleanup: () => (),
       }
     },
@@ -576,7 +586,7 @@ fn cow_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn growth_case(size : Int) -> BenchmarkCase {
+fn growth_case(size : Int32) -> BenchmarkCase {
   let initial = pattern_bytes(size / 2)
   let suffix = pattern_bytes(size - size / 2)
   {
@@ -600,7 +610,7 @@ fn growth_case(size : Int) -> BenchmarkCase {
             buffer.put_slice(suffix[:])
           }
         },
-        observe: () => { ..empty_counters(), copied_bytes: copied.val },
+        observe: () => { ..empty_counters(), copied_bytes: copied.val, },
         cleanup: () => (),
       }
     },
@@ -608,7 +618,7 @@ fn growth_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn read_to_shared_case(size : Int) -> BenchmarkCase {
+fn read_to_shared_case(size : Int32) -> BenchmarkCase {
   let payload = FixedArray::from_array(pattern_bytes(size)[:])
   {
     name: "sync_read_to_shared",
@@ -642,7 +652,7 @@ fn read_to_shared_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn read_to_materialized_case(size : Int) -> BenchmarkCase {
+fn read_to_materialized_case(size : Int32) -> BenchmarkCase {
   let payload = FixedArray::from_array(pattern_bytes(size)[:])
   {
     name: "sync_read_to_materialized",
@@ -657,7 +667,7 @@ fn read_to_materialized_case(size : Int) -> BenchmarkCase {
           accumulated.val = 0L
           for _ in 0..<iterations {
             reader.reset()
-            let output : Array[Byte] = Array::new(capacity=size + 1)
+            let output : Array[Byte] = Array(capacity=size + 1)
             ignore(@io.read_to_end(reader, output))
             accumulated.val += output.length().to_int64()
             sink.val = output
@@ -678,7 +688,7 @@ fn read_to_materialized_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn raw_read_case(size : Int) -> BenchmarkCase {
+fn raw_read_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   let payload_fixed = FixedArray::from_array(payload[:])
   {
@@ -707,8 +717,8 @@ fn raw_read_case(size : Int) -> BenchmarkCase {
 
 ///|
 fn buffered_read_case(
-  size : Int,
-  request_size : Int,
+  size : Int32,
+  request_size : Int32,
   name : String,
 ) -> BenchmarkCase {
   let payload = pattern_bytes(size)
@@ -732,7 +742,7 @@ fn buffered_read_case(
                 reader,
                 output,
                 offset,
-                Int::min(request_size, size - offset),
+                Int32::min(request_size, size - offset),
               )
               if count == 0 {
                 fail("buffered benchmark reached unexpected EOF")
@@ -753,7 +763,11 @@ fn buffered_read_case(
 }
 
 ///|
-fn raw_write_case(size : Int, chunk_size : Int, name : String) -> BenchmarkCase {
+fn raw_write_case(
+  size : Int32,
+  chunk_size : Int32,
+  name : String,
+) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   let payload_bytes = Bytes::from_array(payload)
   {
@@ -767,7 +781,7 @@ fn raw_write_case(size : Int, chunk_size : Int, name : String) -> BenchmarkCase 
           for _ in 0..<iterations {
             let mut offset = 0
             while offset < size {
-              let count = Int::min(chunk_size, size - offset)
+              let count = Int32::min(chunk_size, size - offset)
               let accepted = @io.Write::write(
                 writer, payload_bytes, offset, count,
               )
@@ -794,8 +808,8 @@ fn raw_write_case(size : Int, chunk_size : Int, name : String) -> BenchmarkCase 
 
 ///|
 fn buffered_write_case(
-  size : Int,
-  chunk_size : Int,
+  size : Int32,
+  chunk_size : Int32,
   name : String,
 ) -> BenchmarkCase {
   let payload = pattern_bytes(size)
@@ -815,7 +829,7 @@ fn buffered_write_case(
           for _ in 0..<iterations {
             let mut offset = 0
             while offset < size {
-              let count = Int::min(chunk_size, size - offset)
+              let count = Int32::min(chunk_size, size - offset)
               let accepted = @io.Write::write(
                 writer, payload_bytes, offset, count,
               )
@@ -842,7 +856,7 @@ fn buffered_write_case(
 }
 
 ///|
-fn short_write_case(size : Int, max_chunk : Int) -> BenchmarkCase {
+fn short_write_case(size : Int32, max_chunk : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   let payload_bytes = Bytes::from_array(payload)
   {
@@ -940,7 +954,7 @@ fn vectored_bulk_case() -> BenchmarkCase raise @io.IoError {
 }
 
 ///|
-let path_sequence : Ref[Int] = Ref(0)
+let path_sequence : Ref[Int32] = Ref(0)
 
 ///|
 fn unique_bench_path(label : String) -> String raise @fs.IOError {
@@ -950,7 +964,7 @@ fn unique_bench_path(label : String) -> String raise @fs.IOError {
 }
 
 ///|
-fn native_write_case(size : Int) -> BenchmarkCase {
+fn native_write_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   {
     name: "native_file_write",
@@ -966,7 +980,7 @@ fn native_write_case(size : Int) -> BenchmarkCase {
           }
           @io.Write::flush(file)
         },
-        observe: () => { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L },
+        observe: () => { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L, },
         cleanup: () => {
           @io.Close::close(file)
           @fs.remove_file(path)
@@ -977,7 +991,7 @@ fn native_write_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn native_read_case(size : Int) -> BenchmarkCase {
+fn native_read_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   {
     name: "native_file_read",
@@ -998,7 +1012,7 @@ fn native_read_case(size : Int) -> BenchmarkCase {
             @io.Read::read_exact(file, output.mut_view())
           }
         },
-        observe: () => { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L },
+        observe: () => { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L, },
         cleanup: () => {
           @io.Close::close(file)
           @fs.remove_file(path)
@@ -1009,7 +1023,7 @@ fn native_read_case(size : Int) -> BenchmarkCase {
 }
 
 ///|
-fn mmap_case(size : Int) -> BenchmarkCase {
+fn mmap_case(size : Int32) -> BenchmarkCase {
   let payload = pattern_bytes(size)
   {
     name: "native_mmap_scan",
@@ -1119,7 +1133,7 @@ fn benchmark_cases(
 }
 
 ///|
-fn selected_batch() -> Int {
+fn selected_batch() -> Int32 {
   let args = @env.args()
   if args.length() < 2 || args.length() > 4 {
     abort("usage: bench BATCH [CASE] [MULTIPLIER]")
@@ -1133,7 +1147,7 @@ fn selected_batch() -> Int {
 }
 
 ///|
-fn iteration_multiplier() -> Int {
+fn iteration_multiplier() -> Int32 {
   128
 }
 
@@ -1152,7 +1166,7 @@ fn selected_case() -> String? {
 }
 
 ///|
-fn run_benchmarks(batch : Int, selected : String?) -> Unit raise {
+fn run_benchmarks(batch : Int32, selected : String?) -> Unit raise {
   ensure_bench_output_dir()
   let raw = StringBuilder()
   raw.write_string(

@@ -42,12 +42,28 @@ path.
 `SharedBytes` does not implement `Buf` and has no consuming methods. Use
 `bytes.cursor()` when a read operation needs a mutable position.
 
+On native, `from_bytes` transfers one owned reference through the common
+`moonbit_bytes_t` representation of Core `Bytes` and `FixedArray[Byte]`.
+The C function leaves the reference count and the runtime header untouched.
+The backing is private, marked immutable and detached before a write. Keep
+the original bytes immutable, especially when using unsafe reinterpretation.
+A small slice retains its full backing.
+
 ### `BytesMut`
 
 `BytesMut` is the mutable construction and accumulation type. `freeze()` returns
 an immutable `SharedBytes` snapshot without copying. A later mutation detaches
 the smallest required mutable range when a frozen or aliased backing is
 reachable. Earlier snapshots remain unchanged.
+
+A zero-capacity buffer can adopt the first shared range when its backing fits
+the capacity limit. Adjacent ranges from the same allocation extend the visible
+range. Unrelated writes and preallocated buffers may require a copy.
+
+`with_writable` edits a temporary copy. `with_spare_capacity` stages a fresh
+array and commits its initialized prefix. These allocations prevent retained
+mutable views from changing frozen data. Do not resize or split the receiver
+inside either callback.
 
 ### `BytesCursor`
 
@@ -59,18 +75,22 @@ typed `get_*` helpers.
 
 | Operation | Contract |
 | --- | --- |
+| `SharedBytes::from_bytes` | Retains immutable Core bytes on native. Other targets copy the visible range once |
 | `SharedBytes::from_array` | Copies the array view |
 | `SharedBytes::from_fixed_array` | Validates and copies the selected range |
 | `unsafe_adopt_fixed_array` | Explicit unsafe adoption; caller must not mutate the backing |
 | `SharedBytes::as_bytes_view` | Borrowed view; no payload copy |
 | `BytesMut::freeze` | Shared immutable snapshot; no payload copy |
-| `read_to_shared_bytes` final adoption | Transfers its exclusive fixed backing; growth may copy retained prefixes |
-| `write_shared` / `write_all_shared` | Borrow the shared backing as Core `Bytes`; no payload copy |
-| async `read_to_shared_bytes` final adoption | Freezes the accumulator as shared storage; no final Core `Bytes` materialization |
-| async `write_shared` / `write_all_shared` | Extract the backing Core `Bytes` and absolute range before awaiting; no borrowed view crosses an await |
-| `SharedBytes::to_array` / `to_bytes` | Explicit materialization |
+| Sync and async `read_to_shared_bytes` | Accept shared storage or read into a fixed array. Growth and joining unrelated ranges can copy |
+| Sync and async `write_shared` / `write_all_shared` | Pass an owned range to a capable sink. The default borrows Core bytes for one write |
+| `SharedBytes::to_array` | Copies into a mutable array |
+| `SharedBytes::to_bytes` | Owned Core bytes. A full range may reuse the immutable backing |
+| `AsyncDuplexStream::write` | Copies the accepted range before enqueueing |
 | `BufRead::fill_buf` | Borrowed internal reader storage until the next reader operation |
+| Duplex shared write and `read_shared` | Queue and return immutable ranges without copying payloads |
 | `MappedBytes::copy_range` | Explicit materialization from an mmap view |
+| `MappedBytes` read and search | Reads copy once to the caller's buffer. Search scans the mapping in place |
+| `NativeFile::write_mapped` and `NativeTcpStream::write_mapped` | One blocking write from a locked mapping. The OS may copy and short writes are possible |
 
 The public API must not call a path zero-copy when it crosses one of these
 explicit materialization boundaries.
@@ -101,10 +121,11 @@ Every payload copy is explicit in the API and evidence:
 | Boundary | Result | Reason |
 | --- | --- | --- |
 | `SharedBytes::from_array` / `from_fixed_array` | owned immutable backing | safe construction copies caller-owned data |
-| `SharedBytes::to_array` / `to_bytes` | owned mutable/Core bytes | caller requested materialization |
+| `SharedBytes::to_array` / `to_bytes` | mutable array or immutable Core bytes | only the mutable array always requires a copy |
 | `BufReader::into_parts` / `AsyncBufReader::into_parts` | owned `Bytes` remainder | wrapper storage must leave the reader |
 | `BufReader::into_shared_parts` | owned `SharedBytes` remainder | synchronous wrapper storage transfers directly |
-| `BufWriter::into_parts` / `AsyncBufWriter::into_parts` | owned `SharedBytes` remainder | wrapper storage must leave the writer |
+| `BufWriter::into_parts` | owned `SharedBytes` remainder | transfers pending storage and resets the buffer |
+| `AsyncBufWriter::into_parts` | independent `SharedBytes` snapshot | copies the pending range, leaving the writer unchanged |
 | `MappedBytes::copy_range` | owned `Bytes` | mmap lifetime must not escape the native owner |
 | `BytesMut` detach or growth | new mutable backing | COW protects immutable snapshots and aliases |
 
@@ -117,32 +138,47 @@ internal copy count.
 `Read` and `Write` classify invalid ranges, short progress, `Interrupted`, EOF,
 `WriteZero`, and backend contract violations. `read_exact` and `write_all`
 retry ordinary short progress and report cumulative progress on failure.
+Reader and writer implementations may use source and destination arrays
+only for the duration of the call. This also applies to async operations.
+Copy any retained input, since the caller can immediately reuse the storage.
 
 `BufReader` and `BufWriter` own user-space buffering. `flush` drains the user
-buffer; native durability requires `sync_all` or `sync_data`. `into_parts` is
-only valid after the wrapper has stopped using its backing storage.
+buffer. Native durability requires `sync_all` or `sync_data`. Transferring
+storage with `BufReader::into_shared_parts` or `BufWriter::into_parts` installs
+a fresh empty buffer so later calls through an alias cannot change the result.
 
-Synchronous callers can use `read_to_shared_bytes` to accumulate directly into
-an exclusively owned fixed backing and transfer it to `SharedBytes` without a
-final materialization. Geometric capacity growth can still copy the retained
-prefix; the API is ownership-preserving, not universally zero-copy.
-`write_shared` and `write_all_shared` pass the backing Core `Bytes` plus the
-shared range offset through the unchanged `Write` trait. The older
-`read_to_end`, `write_all_bytes`, and materializing `into_parts` paths remain
-available.
+`Read::take_remaining_shared` transfers all remaining input when possible.
+`AsyncRead::try_read_shared` transfers at most one requested chunk. The
+default `None` leaves the stream untouched. Readers must release the caller's
+destination before returning since a completed allocation can become immutable.
+Writers receiving plain bytes must release the borrowed range before returning
+since the producer may immediately refill that storage.
 
 `AsyncRead` and `AsyncWrite` preserve the same progress and error meanings
 while adding pending and cancellation behavior. One read chunk in
 `async_io::copy` is a cancellation-protected unit; all short writes and the
 committed byte count for that chunk complete inside the same protection region.
+The destination is flushed at EOF. A successful write counts bytes accepted
+by the next writer, which can still be buffered. In `duplex`, capacity bounds
+one write chunk. Each direction has one queue slot and can also hold a
+partially consumed chunk at its reader.
 
-Async callers can use `read_to_shared_bytes` to freeze the accumulator without
-the final materialization performed by `read_to_end`. Appending each completed
-read chunk is cancellation-protected. `write_shared` performs one underlying
-write; `write_all_shared` protects and accounts for each completed short write
-before retrying. Both shared write functions extract the backing Core `Bytes`
-and range offset synchronously before awaiting, so a borrowed `BytesView` never
-survives a suspension point. The existing Core `Bytes` APIs remain available.
+`copy`, bidirectional copies, `copy_file` and I/O error progress use `Int64`.
+Individual buffers and single transfer counts still use `Int32`. A flush
+failure at EOF reports the total accepted by the writer. That count does
+not imply durability or delivery to a peer.
+`copy_file` checks regular files and compares open file identities before
+truncating its destination. It overwrites in place. An error or cancellation
+can leave a partial file. Use a temporary destination and an appropriate
+rename strategy when readers must see a complete file.
+
+Core async file and TCP adapters use `BinaryReader::read_into` for positive
+lengths and `BinaryWriterImpl::raw_write_impl` on unbuffered handles to expose
+short writes. Generic copy reuses one scratch buffer. Shared readers let
+`copy` avoid allocating that buffer. `write_all_shared` protects each short
+write against cancellation. The default shared writer extracts the backing
+Core bytes and absolute offset before awaiting. No borrowed view crosses an
+await. `copy_file` does not request a disk sync or use a kernel offload.
 
 ## Native safety
 
@@ -150,6 +186,16 @@ Each native file, socket, listener, and mmap view owns an independent external
 object with platform locking and idempotent close state. There is no global
 handle registry or global last-error slot. Mmap slices retain their owner;
 closing a parent does not invalidate a live child view.
+
+Serialize operations and close on each handle. Close-race tests exercise
+specific paths. Blocking calls may hold the handle lock, and concurrent
+close is not a supported way to interrupt them. Keep mapped files stable
+for the lifetime of every view, including slices. External truncation can
+invalidate a mapping.
+
+`write_mapped` locks the view before the file or socket, releases both after
+one synchronous write and leaves the view cursor untouched. A mapped pointer
+never becomes a MoonBit array or crosses a suspension point.
 
 Native errors map to portable `IoErrorKind` values while raw platform codes
 remain diagnostic. Callers must close resources on success, error, and
@@ -198,8 +244,8 @@ migration note, and evidence in the same PR.
 
 ## Rust parity inventory
 
-The comparison target is Rust 1.97.1 `std::io`, `bytes` 1.12.1, and Tokio
-1.53.1. The inventory is capability-based, not a weighted score.
+The comparison covers Rust `std::io`, `bytes` and Tokio at the
+[benchmark versions](PERFORMANCE.md). The inventory is capability-based.
 
 Implemented capabilities include immutable shared ranges, safe and unsafe
 construction boundaries, visible-byte value semantics, mutable freeze/COW,

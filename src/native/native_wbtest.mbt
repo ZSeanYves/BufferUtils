@@ -1,18 +1,20 @@
 ///|
 #borrow(handle)
-extern "C" fn native_test_file_close_race_ffi(handle : NativeFileHandle) -> Int = "bufferutils_test_file_close_race"
+extern "C" fn native_test_file_close_race_ffi(
+  handle : NativeFileHandle,
+) -> Int32 = "bufferutils_test_file_close_race"
 
 ///|
 #borrow(handle)
 extern "C" fn native_test_tcp_close_race_ffi(
   handle : NativeSocketHandle,
-) -> Int = "bufferutils_test_tcp_close_race"
+) -> Int32 = "bufferutils_test_tcp_close_race"
 
 ///|
 #borrow(handle)
 extern "C" fn native_test_mapped_close_race_ffi(
   handle : NativeMappedHandle,
-) -> Int = "bufferutils_test_mapped_close_race"
+) -> Int32 = "bufferutils_test_mapped_close_race"
 
 ///|
 test "native error classification covers portable categories" {

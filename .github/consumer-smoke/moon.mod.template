@@ -6,7 +6,6 @@ preferred_target = "native"
 
 import {
   "ZSeanYves/bufferutils@__BUFFERUTILS_VERSION__",
-  "moonbitlang/async@0.20.2",
 }
 
 source = "."

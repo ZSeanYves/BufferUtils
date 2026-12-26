@@ -1,4 +1,4 @@
 ///|
 async test "published async API copies data" {
-  async_smoke()
+  @smoke.async_smoke()
 }

@@ -19,14 +19,14 @@ fn SharedStorage::mark_shared(self : SharedStorage) -> Unit {
 /// Copy one visible range into a fresh mutable backing.
 fn SharedStorage::copy_range(
   self : SharedStorage,
-  start : Int,
-  end : Int,
-  capacity : Int,
+  start : Int32,
+  end : Int32,
+  capacity : Int32,
 ) -> SharedStorage {
   let length = end - start
   let data = FixedArray::make(capacity, (0).to_byte())
   self.data.blit_to(data, src_offset=start, dst_offset=0, len=length)
-  { data, immutable: false }
+  { data, immutable: false, }
 }
 
 ///|
@@ -38,8 +38,8 @@ fn SharedStorage::copy_range(
 #valtype
 pub struct SharedBytes {
   storage : SharedStorage
-  start : Int
-  end : Int
+  start : Int32
+  end : Int32
 }
 
 ///|
@@ -51,16 +51,47 @@ pub struct SharedBytes {
 #valtype
 pub struct SharedBytesSplit {
   storage : SharedStorage
-  start : Int
-  middle : Int
-  end : Int
+  start : Int32
+  middle : Int32
+  end : Int32
+}
+
+///|
+#cfg(target="native")
+#owned(data)
+extern "C" fn immutable_backing(data : Bytes) -> FixedArray[Byte] = "bufferutils_share_bytes"
+
+///|
+/// Retain an immutable Core byte range on native. Other backends copy the
+/// visible bytes once because their array representations can differ.
+#cfg(target="native")
+pub fn SharedBytes::from_bytes(data : BytesView) -> SharedBytes {
+  if data.is_empty() {
+    return SharedBytes::new()
+  }
+  let start = data.start_offset()
+  {
+    storage: { data: immutable_backing(data.data()), immutable: true, },
+    start,
+    end: start + data.length(),
+  }
+}
+
+///|
+#cfg(not(target="native"))
+pub fn SharedBytes::from_bytes(data : BytesView) -> SharedBytes {
+  {
+    storage: { data: data.to_fixedarray(), immutable: true, },
+    start: 0,
+    end: data.length(),
+  }
 }
 
 ///|
 /// Create immutable storage by copying an array view.
 pub fn SharedBytes::from_array(data : ArrayView[Byte]) -> SharedBytes {
   {
-    storage: { data: FixedArray::from_array(data), immutable: true },
+    storage: { data: FixedArray::from_array(data), immutable: true, },
     start: 0,
     end: data.length(),
   }
@@ -72,15 +103,15 @@ pub fn SharedBytes::from_array(data : ArrayView[Byte]) -> SharedBytes {
 /// Subsequent mutations to `data` cannot affect the returned value.
 pub fn SharedBytes::from_fixed_array(
   data : FixedArray[Byte],
-  start : Int,
-  end : Int,
+  start : Int32,
+  end : Int32,
 ) -> SharedBytes raise BufferError {
   if start < 0 || end < start || end > data.length() {
     raise BufferError::InvalidRange(
       "fixed-array range is outside the backing storage",
     )
   }
-  SharedBytes::from_array(data.view(start~, end~))
+  SharedBytes::from_array(data.exact_view(start~, end~))
 }
 
 ///|
@@ -93,15 +124,15 @@ pub fn SharedBytes::from_fixed_array(
 /// backing allocation is exclusively owned by the library.
 pub fn SharedBytes::unsafe_adopt_fixed_array(
   data : FixedArray[Byte],
-  start : Int,
-  end : Int,
+  start : Int32,
+  end : Int32,
 ) -> SharedBytes raise BufferError {
   if start < 0 || end < start || end > data.length() {
     raise BufferError::InvalidRange(
       "fixed-array range is outside the backing storage",
     )
   }
-  { storage: { data, immutable: true }, start, end }
+  { storage: { data, immutable: true, }, start, end, }
 }
 
 ///|
@@ -113,7 +144,7 @@ pub fn SharedBytes::new() -> SharedBytes {
 ///|
 /// Return the number of visible bytes.
 #inline
-pub fn SharedBytes::len(self : SharedBytes) -> Int {
+pub fn SharedBytes::len(self : SharedBytes) -> Int32 {
   self.end - self.start
 }
 
@@ -126,7 +157,7 @@ pub fn SharedBytes::is_empty(self : SharedBytes) -> Bool {
 ///|
 /// Return a read-only view over the visible range without copying.
 pub fn SharedBytes::view(self : SharedBytes) -> ArrayView[Byte] {
-  self.storage.data.view(start=self.start, end=self.end)
+  self.storage.data.exact_view(start=self.start, end=self.end)
 }
 
 ///|
@@ -150,8 +181,8 @@ pub fn SharedBytes::clone(self : SharedBytes) -> SharedBytes {
 #inline
 pub fn SharedBytes::slice(
   self : SharedBytes,
-  start : Int,
-  end : Int,
+  start : Int32,
+  end : Int32,
 ) -> SharedBytes raise BufferError {
   let length = self.len()
   if start < 0 || end < start || end > length {
@@ -160,7 +191,7 @@ pub fn SharedBytes::slice(
   if start == 0 && end == length {
     self
   } else {
-    { storage: self.storage, start: self.start + start, end: self.start + end }
+    { storage: self.storage, start: self.start + start, end: self.start + end, }
   }
 }
 
@@ -169,7 +200,7 @@ pub fn SharedBytes::slice(
 #inline
 pub fn SharedBytes::prefix(
   self : SharedBytes,
-  length : Int,
+  length : Int32,
 ) -> SharedBytes raise BufferError {
   self.slice(0, length)
 }
@@ -179,7 +210,7 @@ pub fn SharedBytes::prefix(
 #inline
 pub fn SharedBytes::suffix(
   self : SharedBytes,
-  offset : Int,
+  offset : Int32,
 ) -> SharedBytes raise BufferError {
   self.slice(offset, self.len())
 }
@@ -188,7 +219,7 @@ pub fn SharedBytes::suffix(
 /// Split the visible range at `index` without modifying this value.
 pub fn SharedBytes::split_at(
   self : SharedBytes,
-  index : Int,
+  index : Int32,
 ) -> SharedBytesSplit raise BufferError {
   if index < 0 || index > self.len() {
     raise BufferError::InvalidRange("split index is outside the visible range")
@@ -205,14 +236,14 @@ pub fn SharedBytes::split_at(
 /// Return the range before the split point without allocating.
 #inline
 pub fn SharedBytesSplit::prefix(self : SharedBytesSplit) -> SharedBytes {
-  { storage: self.storage, start: self.start, end: self.middle }
+  { storage: self.storage, start: self.start, end: self.middle, }
 }
 
 ///|
 /// Return the range after the split point without allocating.
 #inline
 pub fn SharedBytesSplit::suffix(self : SharedBytesSplit) -> SharedBytes {
-  { storage: self.storage, start: self.middle, end: self.end }
+  { storage: self.storage, start: self.middle, end: self.end, }
 }
 
 ///|

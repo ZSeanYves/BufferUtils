@@ -1,6 +1,6 @@
 name = "ZSeanYves/bufferutils"
 
-version = "0.40.0-rc.2"
+version = "0.40.0-rc.3"
 
 readme = "README.md"
 
@@ -15,8 +15,7 @@ description = "Zero-copy shared byte buffers with high-performance synchronous, 
 preferred_target = "native"
 
 import {
-  "moonbitlang/x@0.4.49",
-  "moonbitlang/async@0.20.2",
+  "moonbitlang/x@0.5.10",
 }
 
 source = "src"

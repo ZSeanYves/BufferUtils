@@ -3,15 +3,15 @@
 /// the current range before writing, preserving all immutable siblings.
 pub struct BytesMut {
   mut storage : SharedStorage
-  mut start : Int
-  mut end : Int
-  max_capacity : Int
+  mut start : Int32
+  mut end : Int32
+  max_capacity : Int32
 }
 
 ///|
 pub fn BytesMut::new(
-  capacity? : Int = 0,
-  max_capacity? : Int = 2147483647,
+  capacity~ : Int32 = 0,
+  max_capacity~ : Int32 = 2147483647,
 ) -> BytesMut raise BufferError {
   if capacity < 0 || max_capacity < 0 || capacity > max_capacity {
     raise BufferError::InvalidRange("invalid buffer capacity")
@@ -30,8 +30,8 @@ pub fn BytesMut::new(
 ///|
 /// Create a buffer containing `length` initialized zero bytes.
 pub fn BytesMut::zeroed(
-  length : Int,
-  max_capacity? : Int = 2147483647,
+  length : Int32,
+  max_capacity~ : Int32 = 2147483647,
 ) -> BytesMut raise BufferError {
   let result = BytesMut::new(capacity=length, max_capacity~)
   result.end = length
@@ -42,7 +42,7 @@ pub fn BytesMut::zeroed(
 /// Create a mutable buffer from an initialized byte view by copying it.
 pub fn BytesMut::from_array(
   data : ArrayView[Byte],
-  max_capacity? : Int = 2147483647,
+  max_capacity~ : Int32 = 2147483647,
 ) -> BytesMut raise BufferError {
   let result = BytesMut::new(capacity=data.length(), max_capacity~)
   result.put_slice(data)
@@ -51,7 +51,7 @@ pub fn BytesMut::from_array(
 
 ///|
 /// Return the number of initialized bytes.
-pub fn BytesMut::len(self : BytesMut) -> Int {
+pub fn BytesMut::len(self : BytesMut) -> Int32 {
   self.end - self.start
 }
 
@@ -62,12 +62,12 @@ pub fn BytesMut::is_empty(self : BytesMut) -> Bool {
 }
 
 ///|
-pub fn BytesMut::capacity(self : BytesMut) -> Int {
+pub fn BytesMut::capacity(self : BytesMut) -> Int32 {
   self.storage.data.length() - self.start
 }
 
 ///|
-pub fn BytesMut::remaining_mut(self : BytesMut) -> Int {
+pub fn BytesMut::remaining_mut(self : BytesMut) -> Int32 {
   self.max_capacity - self.len()
 }
 
@@ -78,7 +78,7 @@ pub fn BytesMut::has_remaining_mut(self : BytesMut) -> Bool {
 
 ///|
 pub fn BytesMut::view(self : BytesMut) -> ArrayView[Byte] {
-  self.storage.data.view(start=self.start, end=self.end)
+  self.storage.data.exact_view(start=self.start, end=self.end)
 }
 
 ///|
@@ -90,7 +90,7 @@ fn BytesMut::ensure_unique(self : BytesMut) -> Unit {
 
 ///|
 /// Detach the visible range into one fresh mutable backing.
-fn BytesMut::detach_to(self : BytesMut, capacity : Int) -> Unit {
+fn BytesMut::detach_to(self : BytesMut, capacity : Int32) -> Unit {
   let length = self.len()
   self.storage = self.storage.copy_range(self.start, self.end, capacity)
   self.start = 0
@@ -100,26 +100,26 @@ fn BytesMut::detach_to(self : BytesMut, capacity : Int) -> Unit {
 ///|
 pub fn BytesMut::reserve(
   self : BytesMut,
-  additional : Int,
+  additional : Int32,
 ) -> Unit raise BufferError {
   if additional < 0 || additional > self.remaining_mut() {
     raise BufferError::CapacityOverflow(self.len(), additional)
   }
   let required_len = self.len() + additional
   if !self.storage.immutable &&
-    self.end + additional <= self.storage.data.length() {
+    additional <= self.storage.data.length() - self.end {
     return
   }
   let current = self.capacity()
   let doubled = if current > 1073741823 {
     2147483647
   } else {
-    Int::max(1, current * 2)
+    Int32::max(1, current * 2)
   }
   let target = if self.storage.immutable && required_len <= current {
     current
   } else {
-    Int::min(self.max_capacity, Int::max(required_len, doubled))
+    Int32::min(self.max_capacity, Int32::max(required_len, doubled))
   }
   self.detach_to(target)
 }
@@ -133,7 +133,7 @@ pub fn BytesMut::clear(self : BytesMut) -> Unit {
 ///|
 pub fn BytesMut::truncate(
   self : BytesMut,
-  length : Int,
+  length : Int32,
 ) -> Unit raise BufferError {
   if length < 0 || length > self.len() {
     raise BufferError::InvalidRange("truncate length is outside the buffer")
@@ -145,8 +145,8 @@ pub fn BytesMut::truncate(
 /// Resize the initialized range, zero-filling newly initialized bytes.
 pub fn BytesMut::resize(
   self : BytesMut,
-  length : Int,
-  value? : Byte = (0).to_byte(),
+  length : Int32,
+  value~ : Byte = (0).to_byte(),
 ) -> Unit raise BufferError {
   if length < 0 {
     raise BufferError::InvalidRange("resize length must be non-negative")
@@ -165,8 +165,8 @@ pub fn BytesMut::resize(
 /// Append a copy of an initialized sub-range of this buffer.
 pub fn BytesMut::extend_from_within(
   self : BytesMut,
-  start : Int,
-  end : Int,
+  start : Int32,
+  end : Int32,
 ) -> Unit raise BufferError {
   let original_len = self.len()
   if start < 0 || end < start || end > original_len {
@@ -222,6 +222,24 @@ pub fn BytesMut::put_bytes(
   self : BytesMut,
   source : SharedBytes,
 ) -> Unit raise BufferError {
+  if source.is_empty() {
+    return
+  }
+  // Adopt a first immutable range, or extend it with an adjacent range.
+  // The next independent mutation detaches through the existing COW path.
+  if self.capacity() == 0 && source.storage.data.length() <= self.max_capacity {
+    self.storage = source.storage
+    self.start = source.start
+    self.end = source.end
+    return
+  }
+  if self.storage.immutable &&
+    self.end == source.start &&
+    physical_equal(self.storage.data, source.storage.data) &&
+    source.len() <= self.remaining_mut() {
+    self.end = source.end
+    return
+  }
   self.put_bytes_view(source.as_bytes_view())
 }
 
@@ -238,7 +256,10 @@ pub fn BytesMut::put_u16_be(
 }
 
 ///|
-pub fn BytesMut::put_i8(self : BytesMut, value : Int) -> Unit raise BufferError {
+pub fn BytesMut::put_i8(
+  self : BytesMut,
+  value : Int32,
+) -> Unit raise BufferError {
   if value < -128 || value > 127 {
     raise BufferError::InvalidRange("i8 value is outside [-128, 127]")
   }
@@ -262,7 +283,7 @@ pub fn BytesMut::put_u16_le(
 ///|
 pub fn BytesMut::put_u32_be(
   self : BytesMut,
-  value : UInt,
+  value : UInt32,
 ) -> Unit raise BufferError {
   self.reserve(4)
   let position = self.end
@@ -276,7 +297,7 @@ pub fn BytesMut::put_u32_be(
 ///|
 pub fn BytesMut::put_u32_le(
   self : BytesMut,
-  value : UInt,
+  value : UInt32,
 ) -> Unit raise BufferError {
   self.reserve(4)
   let position = self.end
@@ -342,7 +363,7 @@ pub fn BytesMut::put_i16_le(
 ///|
 pub fn BytesMut::put_i32_be(
   self : BytesMut,
-  value : Int,
+  value : Int32,
 ) -> Unit raise BufferError {
   self.put_u32_be(value.reinterpret_as_uint())
 }
@@ -350,7 +371,7 @@ pub fn BytesMut::put_i32_be(
 ///|
 pub fn BytesMut::put_i32_le(
   self : BytesMut,
-  value : Int,
+  value : Int32,
 ) -> Unit raise BufferError {
   self.put_u32_le(value.reinterpret_as_uint())
 }
@@ -415,7 +436,7 @@ pub fn BytesMut::put_utf8(
 ///|
 pub fn BytesMut::split_to(
   self : BytesMut,
-  count : Int,
+  count : Int32,
 ) -> BytesMut raise BufferError {
   if count < 0 || count > self.len() {
     raise BufferError::Underflow(count, self.len())
@@ -434,7 +455,7 @@ pub fn BytesMut::split_to(
 ///|
 pub fn BytesMut::split_off(
   self : BytesMut,
-  at : Int,
+  at : Int32,
 ) -> BytesMut raise BufferError {
   if at < 0 || at > self.len() {
     raise BufferError::InvalidRange("split index is outside the buffer")
@@ -460,12 +481,12 @@ pub fn BytesMut::split(self : BytesMut) -> BytesMut raise BufferError {
 /// Reclaim unused prefix capacity without allocating when storage is unique.
 pub fn BytesMut::try_reclaim(
   self : BytesMut,
-  additional : Int,
+  additional : Int32,
 ) -> Bool raise BufferError {
   if additional < 0 || additional > self.remaining_mut() {
     raise BufferError::CapacityOverflow(self.len(), additional)
   }
-  if self.end + additional <= self.storage.data.length() {
+  if additional <= self.storage.data.length() - self.end {
     return true
   }
   if self.storage.immutable ||
@@ -512,33 +533,42 @@ pub fn BytesMut::unsplit(
 /// Freeze without copying. Future mutable writes detach through COW.
 pub fn BytesMut::freeze(self : BytesMut) -> SharedBytes {
   self.storage.mark_shared()
-  { storage: self.storage, start: self.start, end: self.end }
+  { storage: self.storage, start: self.start, end: self.end, }
 }
 
 ///|
-/// Execute a bounded mutation against the currently initialized range.
+/// Edit a temporary copy of the initialized range. A view retained by the
+/// callback cannot mutate future snapshots. Do not resize the buffer in `f`.
 pub fn[T] BytesMut::with_writable(
   self : BytesMut,
   f : (MutArrayView[Byte]) -> T,
 ) -> T {
+  let staged = FixedArray::from_array(self.view())
+  let result = f(staged.mut_view())
+  // The callback may itself have called freeze or split.
   self.ensure_unique()
-  f(self.storage.data.mut_view(start=self.start, end=self.end))
+  staged.blit_to(
+    self.storage.data,
+    dst_offset=self.start,
+    len=Int32::min(staged.length(), self.len()),
+  )
+  result
 }
 
 ///|
-/// Reserve writable spare capacity and commit the count returned by `f`.
+/// Stage writes separately and commit only the prefix initialized by `f`.
 pub fn[T] BytesMut::with_spare_capacity(
   self : BytesMut,
-  minimum : Int,
-  f : (MutArrayView[Byte]) -> (Int, T),
+  minimum : Int32,
+  f : (MutArrayView[Byte]) -> (Int32, T),
 ) -> T raise BufferError {
   self.reserve(minimum)
-  let spare = self.storage.data.mut_view(start=self.end)
-  let (initialized, result) = f(spare)
+  let spare = FixedArray::make(self.storage.data.length() - self.end, b'\x00')
+  let (initialized, result) = f(spare.mut_view())
   if initialized < 0 || initialized > spare.length() {
     raise BufferError::InvalidRange("initialized spare length is invalid")
   }
-  self.end += initialized
+  self.put_bytes_view(spare.unsafe_reinterpret_as_bytes()[:initialized])
   result
 }
 

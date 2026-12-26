@@ -9,7 +9,7 @@ struct AsyncControlCounters {
 
 ///|
 struct AsyncControlStats {
-  iterations : Int
+  iterations : Int32
   median_us : Double
   p95_us : Double
   counters : AsyncControlCounters
@@ -25,8 +25,8 @@ struct ReadyReadProbe {
 impl @async_io.AsyncRead for ReadyReadProbe with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if max_len == 0 {
     return 0
@@ -45,8 +45,8 @@ struct PendingReadProbe {
 impl @async_io.AsyncRead for PendingReadProbe with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if max_len == 0 {
     return 0
@@ -71,7 +71,7 @@ impl @async_io.AsyncWrite for ShortProgressWriter with fn write(
   offset~,
   len~,
 ) {
-  let count = Int::min(len, self.scratch.length())
+  let count = Int32::min(len, self.scratch.length())
   self.scratch.blit_from_bytes(0, source, offset, count)
   self.calls += 1L
   self.bytes += count.to_int64()
@@ -111,8 +111,10 @@ impl @async_io.AsyncWrite for ShutdownFailureWriter with fn shutdown(self) {
 }
 
 ///|
-async fn run_ready_control(iterations : Int) -> (Double, AsyncControlCounters) {
-  let reader : ReadyReadProbe = { calls: 0L }
+async fn run_ready_control(
+  iterations : Int32,
+) -> (Double, AsyncControlCounters) {
+  let reader : ReadyReadProbe = { calls: 0L, }
   let destination = FixedArray::make(1, (0).to_byte())
   let started = @mbench.monotonic_clock_start()
   for _ in 0..<iterations {
@@ -136,9 +138,9 @@ async fn run_ready_control(iterations : Int) -> (Double, AsyncControlCounters) {
 
 ///|
 async fn run_pending_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
-  let reader : PendingReadProbe = { calls: 0L }
+  let reader : PendingReadProbe = { calls: 0L, }
   let destination = FixedArray::make(1, (0).to_byte())
   let started = @mbench.monotonic_clock_start()
   for _ in 0..<iterations {
@@ -162,7 +164,7 @@ async fn run_pending_control(
 
 ///|
 async fn run_short_progress_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   let payload = Bytes::makei(1024, index => (index % 251).to_byte())
   let writer : ShortProgressWriter = {
@@ -190,7 +192,7 @@ async fn run_short_progress_control(
 
 ///|
 async fn run_accumulation_control(
-  iterations : Int,
+  iterations : Int32,
   materialize : Bool,
 ) -> (Double, AsyncControlCounters) {
   let payload = FixedArray::makei(1024, index => (index % 251).to_byte())
@@ -235,21 +237,21 @@ async fn run_accumulation_control(
 
 ///|
 async fn run_shared_read_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   run_accumulation_control(iterations, false)
 }
 
 ///|
 async fn run_materialized_read_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   run_accumulation_control(iterations, true)
 }
 
 ///|
 async fn run_typed_read_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   let reader : RepeatingAsyncReader = {
     data: FixedArray::makei(8, index => (index + 1).to_byte()),
@@ -279,7 +281,7 @@ async fn run_typed_read_control(
 
 ///|
 async fn run_typed_write_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   let writer : CountingAsyncWriter = {
     scratch: FixedArray::make(8, (0).to_byte()),
@@ -307,9 +309,9 @@ async fn run_typed_write_control(
 
 ///|
 async fn run_shutdown_failure_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
-  let writer : ShutdownFailureWriter = { calls: 0L }
+  let writer : ShutdownFailureWriter = { calls: 0L, }
   let failures = Ref(0L)
   let started = @mbench.monotonic_clock_start()
   for _ in 0..<iterations {
@@ -333,7 +335,9 @@ async fn run_shutdown_failure_control(
 }
 
 ///|
-async fn run_cancel_control(iterations : Int) -> (Double, AsyncControlCounters) {
+async fn run_cancel_control(
+  iterations : Int32,
+) -> (Double, AsyncControlCounters) {
   let cancellations = Ref(0L)
   let started = @mbench.monotonic_clock_start()
   for _ in 0..<iterations {
@@ -346,12 +350,8 @@ async fn run_cancel_control(iterations : Int) -> (Double, AsyncControlCounters) 
       @async.pause()
       waiting.cancel()
       try waiting.wait() catch {
-        error =>
-          if @async.is_cancellation_error(error) {
-            cancellations.val += 1L
-          } else {
-            raise error
-          }
+        @async.WaitedTaskAlreadyCancelled => cancellations.val += 1L
+        error => raise error
       } noraise {
         _ => fail("cancel control unexpectedly completed")
       }
@@ -374,7 +374,7 @@ async fn run_cancel_control(iterations : Int) -> (Double, AsyncControlCounters) 
 
 ///|
 async fn run_large_lines_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   let line_size = 65536
   let data = FixedArray::make(line_size, b'a')
@@ -414,7 +414,7 @@ async fn run_large_lines_control(
 
 ///|
 async fn run_no_delimiter_split_control(
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   let segment_size = 65536
   let data = FixedArray::make(segment_size, b's')
@@ -466,7 +466,7 @@ async fn run_no_delimiter_split_control(
 ///|
 async fn run_control_once(
   name : String,
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncControlCounters) {
   match name {
     "async_ready_read" => run_ready_control(iterations)
@@ -485,7 +485,7 @@ async fn run_control_once(
 }
 
 ///|
-fn control_size(name : String) -> Int {
+fn control_size(name : String) -> Int32 {
   match name {
     "async_ready_read" | "async_pending_read" => 1
     "async_short_progress" => 1024
@@ -504,7 +504,7 @@ async fn measure_control(name : String) -> AsyncControlStats {
     let (sample, _) = run_control_once(name, iterations)
     elapsed = sample
     if elapsed < minimum_sample_us {
-      iterations = Int::min(maximum_iterations, iterations * 2)
+      iterations = Int32::min(maximum_iterations, iterations * 2)
     }
   }
   while true {
@@ -527,15 +527,15 @@ async fn measure_control(name : String) -> AsyncControlStats {
     samples.sort()
     let median_us = median(samples)
     if median_us >= minimum_sample_us || iterations >= maximum_iterations {
-      return { iterations, median_us, p95_us: p95(samples), counters, samples }
+      return { iterations, median_us, p95_us: p95(samples), counters, samples, }
     }
-    iterations = Int::min(maximum_iterations, iterations * 2)
+    iterations = Int32::min(maximum_iterations, iterations * 2)
   }
   abort("unreachable async control benchmark loop")
 }
 
 ///|
-async fn write_control_benchmarks(batch : Int, selected : String?) -> Unit {
+async fn write_control_benchmarks(batch : Int32, selected : String?) -> Unit {
   let summary = StringBuilder()
   summary.write_string(
     "implementation,name,size,batch,iterations,median_us,p95_us,operations,bytes,copied_bytes,await_points,failures\n",

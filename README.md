@@ -5,15 +5,19 @@ copy-on-write mutable buffers, and composable synchronous and asynchronous
 streaming I/O. The 0.40 release intentionally breaks the 0.37 source API and
 does not provide a deprecation layer.
 
-The current source version is `0.40.0-rc.2`. This repository does not publish
+The current source version is `0.40.0-rc.3`. This repository does not publish
 packages or create releases automatically.
+
+This candidate uses `moonbitlang/core/async` and 64-bit stream progress.
+Review the [migration guide](docs/MIGRATION.md) and [rc.3 audit](docs/RC3.md)
+before upgrading. Mooncakes 0.37.0 predates these changes.
 
 ## Packages
 
 | Package | Public role | Target |
 | --- | --- | --- |
-| `buffer` | `SharedBytes`, `BytesMut`, `Buf`/`BufMut`, and zero-copy range operations | all |
-| `io` | fallible synchronous I/O traits, buffering, seeking, and adapters | all |
+| `buffer` | `SharedBytes`, `BytesMut`, `Buf`/`BufMut`, and zero-copy range operations | native, JS, Wasm, Wasm GC |
+| `io` | fallible synchronous I/O traits, buffering, seeking, and adapters | native, JS, Wasm, Wasm GC |
 | `async_io` | cancellation-aware async traits, buffering, duplex, and copy | native |
 | `native` | blocking files, TCP, mmap, and structured socket addresses | native |
 
@@ -74,7 +78,15 @@ let bytes = @async_io.read_to_shared_bytes(reader)
 @async_io.write_all_shared(writer, bytes)
 ```
 
-`read_to_end` remains the explicit async Core `Bytes` materialization path.
+On native, `SharedBytes::from_bytes(view)` retains immutable Core bytes.
+An async memory reader, a duplex queue and a fresh memory writer can pass
+adjacent ranges through `copy` and `to_shared_bytes()` without copying payloads.
+Small ranges can keep a large allocation alive. Use `read_to_end` for Core
+`Bytes`, or `copy` with a streaming sink for large transfers.
+
+Blocking files and TCP streams accept a mapped range with `write_mapped`.
+Handle short writes. This avoids a temporary MoonBit array. Ordinary file
+and socket copies still use a bounded buffer. See the [copy boundaries](docs/ARCHITECTURE.md).
 
 ## API policy
 

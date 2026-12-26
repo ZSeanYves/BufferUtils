@@ -2,12 +2,12 @@
 /// An in-memory read/write cursor with seek support.
 pub struct Cursor {
   data : Array[Byte]
-  mut position : Int
+  mut position : Int32
 }
 
 ///|
 pub fn Cursor::new(data : ArrayView[Byte]) -> Cursor {
-  { data: data.to_owned(), position: 0 }
+  { data: data.to_owned(), position: 0, }
 }
 
 ///|
@@ -16,7 +16,7 @@ pub fn Cursor::position(self : Cursor) -> Int64 {
 }
 
 ///|
-pub fn Cursor::len(self : Cursor) -> Int {
+pub fn Cursor::len(self : Cursor) -> Int32 {
   self.data.length()
 }
 
@@ -34,7 +34,10 @@ pub impl Read for Cursor with fn read(self, dst, offset, length) {
       message="destination range is invalid",
     )
   }
-  let count = Int::min(length, self.data.length() - self.position)
+  if self.position >= self.data.length() {
+    return 0
+  }
+  let count = Int32::min(length, self.data.length() - self.position)
   for i in 0..<count {
     dst[offset + i] = self.data[self.position + i]
   }
@@ -50,6 +53,9 @@ pub impl Write for Cursor with fn write(self, src, offset, length) {
       "Cursor::write",
       message="source range is invalid",
     )
+  }
+  if length == 0 {
+    return 0
   }
   if length > 2147483647 - self.position {
     raise io_error(
@@ -81,7 +87,7 @@ pub impl BufRead for Cursor with fn fill_buf(self) {
 
 ///|
 pub impl BufRead for Cursor with fn consume(self, count) {
-  if count < 0 || count > self.data.length() - self.position {
+  if count < 0 || count > Int32::max(0, self.data.length() - self.position) {
     raise io_error(
       InvalidInput,
       "Cursor::consume",
@@ -93,10 +99,10 @@ pub impl BufRead for Cursor with fn consume(self, count) {
 
 ///|
 fn cursor_seek_target(
-  length : Int,
-  position : Int,
+  length : Int32,
+  position : Int32,
   from : SeekFrom,
-) -> Int raise IoError {
+) -> Int32 raise IoError {
   let target = match from {
     Start(offset) => offset
     Current(offset) => position.to_int64() + offset
@@ -131,7 +137,7 @@ pub struct Empty {
 
 ///|
 pub fn Empty::new() -> Empty {
-  { storage: [] }
+  { storage: [], }
 }
 
 ///|
@@ -197,7 +203,7 @@ pub fn[R] Take::new(inner : R, limit : Int64) -> Take[R] raise IoError {
       message="limit must be non-negative",
     )
   }
-  { inner, remaining: limit }
+  { inner, remaining: limit, }
 }
 
 ///|
@@ -243,7 +249,7 @@ pub struct Chain[A, B] {
 
 ///|
 pub fn[A, B] Chain::new(first : A, second : B) -> Chain[A, B] {
-  { first, second, first_done: false }
+  { first, second, first_done: false, }
 }
 
 ///|
@@ -253,14 +259,23 @@ pub impl[A : Read, B : Read] Read for Chain[A, B] with fn read(
   offset,
   length,
 ) {
+  if offset < 0 || length < 0 || offset > dst.length() - length {
+    raise io_error(InvalidInput, "Chain::read")
+  }
+  if length == 0 {
+    return 0
+  }
   if !self.first_done {
     let count = Read::read(self.first, dst, offset, length)
+    validate_progress("Chain::read", count, length)
     if count != 0 {
       return count
     }
     self.first_done = true
   }
-  Read::read(self.second, dst, offset, length)
+  let count = Read::read(self.second, dst, offset, length)
+  validate_progress("Chain::read", count, length)
+  count
 }
 
 ///|
@@ -273,11 +288,11 @@ pub struct LineWriter[W] {
 
 ///|
 pub fn[W] LineWriter::new(inner : W) -> LineWriter[W] {
-  { inner, buffer: [], pending_error: None }
+  { inner, buffer: [], pending_error: None, }
 }
 
 ///|
-fn[W] LineWriter::discard_prefix(self : LineWriter[W], count : Int) -> Unit {
+fn[W] LineWriter::discard_prefix(self : LineWriter[W], count : Int32) -> Unit {
   let remaining = self.buffer.length() - count
   for i in 0..<remaining {
     self.buffer[i] = self.buffer[count + i]
@@ -315,9 +330,7 @@ pub impl[W : Write] Write for LineWriter[W] with fn write(
   if complete > 0 {
     try Write::write_all(self.inner, self.buffer[0:complete]) catch {
       error => {
-        let progress = error.progress()
-        validate_progress("LineWriter::write", progress, complete)
-        self.discard_prefix(progress)
+        self.discard_written(error, complete)
         self.pending_error = Some(error)
       }
     } noraise {
@@ -335,16 +348,27 @@ pub impl[W : Write] Write for LineWriter[W] with fn flush(self) {
   }
   if !self.buffer.is_empty() {
     Write::write_all(self.inner, self.buffer[:]) catch {
-      error => {
-        let progress = error.progress()
-        validate_progress("LineWriter::flush", progress, self.buffer.length())
-        self.discard_prefix(progress)
+      IoError::Io(_) as error => {
+        self.discard_written(error, self.buffer.length())
         raise error
       }
     }
     self.buffer.clear()
   }
   Write::flush(self.inner)
+}
+
+///|
+fn[W] LineWriter::discard_written(
+  self : LineWriter[W],
+  err : IoError,
+  requested : Int32,
+) -> Unit raise IoError {
+  let progress = err.progress()
+  if progress < 0L || progress > requested.to_int64() {
+    raise io_error(ContractViolation, "LineWriter")
+  }
+  self.discard_prefix(progress.to_int())
 }
 
 ///|
@@ -363,7 +387,7 @@ pub struct BufStream[R, W] {
 pub fn[R, W] BufStream::new(
   reader : R,
   writer : W,
-  capacity? : Int = 8192,
+  capacity~ : Int32 = 8192,
 ) -> BufStream[R, W] raise IoError {
   {
     reader: BufReader::new(reader, capacity~),
@@ -412,7 +436,7 @@ pub impl[R, W : Write] Write for BufStream[R, W] with fn flush(self) {
 ///|
 /// A write-only sink contract useful for generic producer code.
 pub(open) trait Sink {
-  fn send(Self, Bytes, Int, Int) -> Unit raise IoError
+  fn send(Self, Bytes, Int32, Int32) -> Unit raise IoError
   fn close(Self) -> Unit raise IoError
 }
 

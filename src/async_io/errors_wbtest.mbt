@@ -1,55 +1,68 @@
 ///|
 test "async runtime errors map to portable IoError categories" {
-  let missing : Error = @os_error.OSError::OSError(2, context="missing")
-  let mapped = map_async_error("read", missing)
-  try {
-    raise mapped
-  } catch {
-    @syncio.IoError::Io(failure) => assert_eq(failure.kind, @syncio.NotFound)
-    _ => assert_true(false)
+  for code in [2, 9999] {
+    let cause = @os_error.OsError::from_errno(code, context="read")
+    let wrapped = @runtime_io.ReaderError::TransportError(
+      cause,
+      context="reader",
+    )
+    guard map_async_error("read", wrapped) is @syncio.IoError::Io(failure) else {
+      fail("expected structured I/O failure")
+    }
+    assert_eq(
+      failure.kind,
+      if code == 2 {
+        @syncio.NotFound
+      } else {
+        @syncio.Backend
+      },
+    )
+    assert_eq(failure.raw_code, code)
   }
-  let denied : Error = @os_error.OSError::OSError(13, context="denied")
-  try {
-    raise map_async_error("open", denied)
-  } catch {
-    @syncio.IoError::Io(failure) =>
-      assert_true(
-        failure.kind == @syncio.PermissionDenied ||
-        failure.kind == @syncio.Backend,
-      )
-    _ => assert_true(false)
-  }
-  let existing = @syncio.io_error(@syncio.Closed, "close")
-  let preserved = map_async_error("close", existing)
-  try {
-    raise preserved
-  } catch {
-    @syncio.IoError::Io(failure) => assert_eq(failure.kind, @syncio.Closed)
-    _ => assert_true(false)
-  }
-  let unknown : Error = Failure::Failure("backend")
-  try {
-    raise map_async_error("unknown", unknown)
-  } catch {
-    @syncio.IoError::Io(failure) => assert_eq(failure.kind, @syncio.Backend)
-    _ => assert_true(false)
-  }
-  ignore(
-    map_async_error(
-      "connect",
-      @os_error.OSError::OSError(111, context="refused"),
-    ),
+  let closed = @syncio.io_error(@syncio.Closed, "close")
+  let wrapped = @runtime_io.WriterError::TransportError(
+    closed,
+    context="writer",
   )
-  ignore(
-    map_async_error(
-      "interrupt",
-      @os_error.OSError::OSError(4, context="interrupted"),
-    ),
-  )
-  ignore(
-    map_async_error(
-      "poll",
-      @os_error.OSError::OSError(11, context="would block"),
-    ),
-  )
+  guard map_async_error("close", wrapped) is @syncio.IoError::Io(failure) else {
+    fail("expected preserved I/O failure")
+  }
+  assert_eq(failure.kind, @syncio.Closed)
+}
+
+///|
+test "core async preserves retryable OS failures and reader limits" {
+  let (denied, interrupted, blocked) = match @async.platform {
+    Linux => (13, 4, 11)
+    MacOS => (13, 4, 35)
+    Windows => (5, 10004, 10035)
+    @async_types.Platform::.. => return
+  }
+  for
+    (code, kind) in [
+      (denied, @syncio.PermissionDenied),
+      (interrupted, @syncio.Interrupted),
+      (blocked, @syncio.WouldBlock),
+    ] {
+    let cause = @os_error.OsError::from_errno(code, context="write")
+    let wrapped = @runtime_io.WriterError::TransportError(
+      cause,
+      context="writer",
+    )
+    guard map_async_error("write", wrapped) is @syncio.IoError::Io(failure) else {
+      fail("lost OS failure")
+    }
+    assert_eq(failure.kind, kind)
+    assert_eq(failure.raw_code, code)
+  }
+  guard map_async_error("read", @runtime_io.ReaderError::UnexpectedEof)
+    is @syncio.IoError::Io(eof) else {
+    fail("lost EOF")
+  }
+  assert_eq(eof.kind, @syncio.UnexpectedEof)
+  guard map_async_error("read", @runtime_io.ReaderError::LengthLimitExceeded)
+    is @syncio.IoError::Io(limit) else {
+    fail("lost reader limit")
+  }
+  assert_eq(limit.kind, @syncio.Unsupported)
 }

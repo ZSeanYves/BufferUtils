@@ -4,5 +4,5 @@ import {
 }
 
 options(
-  "is-main": false,
+  "native-stub": [ "bytes.c" ],
 )

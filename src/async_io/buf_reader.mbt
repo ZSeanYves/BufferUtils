@@ -3,24 +3,29 @@
 pub struct AsyncBufReader[R] {
   inner : R
   buffer : FixedArray[Byte]
-  mut start : Int
-  mut end : Int
+  mut start : Int32
+  mut end : Int32
 }
 
 ///|
 pub fn[R] AsyncBufReader::new(
   inner : R,
-  capacity? : Int = 8192,
+  capacity~ : Int32 = 8192,
 ) -> AsyncBufReader[R] raise @syncio.IoError {
   if capacity <= 0 {
     raise @syncio.io_error(@syncio.InvalidInput, "AsyncBufReader::new")
   }
-  { inner, buffer: FixedArray::make(capacity, (0).to_byte()), start: 0, end: 0 }
+  {
+    inner,
+    buffer: FixedArray::make(capacity, (0).to_byte()),
+    start: 0,
+    end: 0,
+  }
 }
 
 ///|
 /// Return the number of unread bytes held in the internal buffer.
-pub fn[R] AsyncBufReader::buffered_len(self : AsyncBufReader[R]) -> Int {
+pub fn[R] AsyncBufReader::buffered_len(self : AsyncBufReader[R]) -> Int32 {
   self.end - self.start
 }
 
@@ -36,25 +41,25 @@ pub fn[R] AsyncBufReader::get_mut(self : AsyncBufReader[R]) -> R {
 
 ///|
 pub fn[R] AsyncBufReader::into_parts(self : AsyncBufReader[R]) -> (R, Bytes) {
-  (
-    self.inner,
-    self.buffer.unsafe_reinterpret_as_bytes()[self.start:self.end].to_owned(),
-  )
+  (self.inner, Bytes::from_array(self.buffer[self.start:self.end]))
 }
 
 ///|
-async fn[R : AsyncRead] AsyncBufReader::refill(self : AsyncBufReader[R]) -> Int {
+async fn[R : AsyncRead] AsyncBufReader::refill(
+  self : AsyncBufReader[R],
+) -> Int32 {
+  let count = read_checked(self.inner, self.buffer, 0, self.buffer.length())
   self.start = 0
-  self.end = AsyncRead::read(self.inner, self.buffer)
-  self.end
+  self.end = count
+  count
 }
 
 ///|
 pub impl[R : AsyncRead] AsyncRead for AsyncBufReader[R] with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if offset < 0 || max_len < 0 || offset > destination.length() - max_len {
     raise @syncio.io_error(@syncio.InvalidInput, "async buffered read")
@@ -64,18 +69,18 @@ pub impl[R : AsyncRead] AsyncRead for AsyncBufReader[R] with fn read(
   }
   let resident = self.buffered_len()
   if resident > 0 {
-    let count = Int::min(max_len, resident)
+    let count = Int32::min(max_len, resident)
     FixedArray::unsafe_blit(destination, offset, self.buffer, self.start, count)
     self.start += count
     return count
   }
   if max_len >= self.buffer.length() {
-    return AsyncRead::read(self.inner, destination, offset~, max_len~)
+    return read_checked(self.inner, destination, offset, max_len)
   }
   if self.refill() == 0 {
     return 0
   }
-  let count = Int::min(max_len, self.buffered_len())
+  let count = Int32::min(max_len, self.buffered_len())
   FixedArray::unsafe_blit(destination, offset, self.buffer, self.start, count)
   self.start += count
   count

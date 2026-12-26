@@ -75,10 +75,14 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_len(void *view);
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_error(void *view);
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_os_error(void *view);
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_read_byte(void *view, int32_t index);
-MOONBIT_FFI_EXPORT moonbit_bytes_t bufferutils_mapped_copy(
-  void *view,
-  int32_t start,
-  int32_t len
+MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_read_into(
+  void *view, int32_t start, moonbit_bytes_t dst, int32_t offset, int32_t len
+);
+MOONBIT_FFI_EXPORT int32_t bufferutils_file_write_mapped(
+  void *file, void *view, int32_t start, int32_t len
+);
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_write_mapped(
+  void *socket, void *view, int32_t start, int32_t len
 );
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_find(void *view, int32_t value);
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_close(void *view);

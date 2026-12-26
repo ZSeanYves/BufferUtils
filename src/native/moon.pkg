@@ -15,7 +15,5 @@ import {
 supported_targets = "native"
 
 options(
-  "is-main": false,
-  "preferred-target": "native",
   "native-stub": [ "native.c" ],
 )

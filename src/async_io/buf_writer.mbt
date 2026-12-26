@@ -3,15 +3,15 @@
 pub struct AsyncBufWriter[W] {
   inner : W
   buffer : FixedArray[Byte]
-  mut start : Int
-  mut end : Int
-  capacity : Int
+  mut start : Int32
+  mut end : Int32
+  capacity : Int32
 }
 
 ///|
 pub fn[W] AsyncBufWriter::new(
   inner : W,
-  capacity? : Int = 8192,
+  capacity~ : Int32 = 8192,
 ) -> AsyncBufWriter[W] raise @syncio.IoError {
   if capacity <= 0 {
     raise @syncio.io_error(@syncio.InvalidInput, "AsyncBufWriter::new")
@@ -27,7 +27,7 @@ pub fn[W] AsyncBufWriter::new(
 
 ///|
 /// Return the number of bytes currently buffered for writing.
-pub fn[W] AsyncBufWriter::buffered_len(self : AsyncBufWriter[W]) -> Int {
+pub fn[W] AsyncBufWriter::buffered_len(self : AsyncBufWriter[W]) -> Int32 {
   self.end - self.start
 }
 
@@ -47,11 +47,7 @@ pub fn[W] AsyncBufWriter::into_parts(
 ) -> (W, @buffer.SharedBytes) raise @buffer.BufferError {
   (
     self.inner,
-    @buffer.SharedBytes::unsafe_adopt_fixed_array(
-      self.buffer,
-      self.start,
-      self.end,
-    ),
+    @buffer.SharedBytes::from_fixed_array(self.buffer, self.start, self.end),
   )
 }
 
@@ -60,6 +56,7 @@ async fn[W : AsyncWrite] AsyncBufWriter::flush_buffer(
   self : AsyncBufWriter[W],
 ) -> Unit {
   while self.buffered_len() > 0 {
+    check_cancellation()
     @async.protect_from_cancel(() => {
       let pending = self.buffer.unsafe_reinterpret_as_bytes()
       let count = AsyncWrite::write(
@@ -94,13 +91,20 @@ pub impl[W : AsyncWrite] AsyncWrite for AsyncBufWriter[W] with fn write(
   if offset < 0 || len < 0 || offset > source.length() - len {
     raise @syncio.io_error(@syncio.InvalidInput, "async buffered write")
   }
+  if len == 0 {
+    return 0
+  }
   if self.buffered_len() == 0 && len >= self.capacity {
-    return AsyncWrite::write(self.inner, source, offset~, len~)
+    let count = AsyncWrite::write(self.inner, source, offset~, len~)
+    if count < 0 || count > len {
+      raise @syncio.io_error(@syncio.ContractViolation, "async buffered write")
+    }
+    return count
   }
   if self.end == self.capacity {
     self.flush_buffer()
   }
-  let count = Int::min(len, self.capacity - self.end)
+  let count = Int32::min(len, self.capacity - self.end)
   self.buffer.blit_from_bytes(self.end, source, offset, count)
   self.end += count
   count

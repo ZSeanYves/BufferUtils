@@ -1,20 +1,20 @@
 ///|
 /// In-memory cursor operations over immutable byte values.
 pub(open) trait Buf {
-  fn remaining(Self) -> Int
+  fn remaining(Self) -> Int32
   fn chunk(Self) -> SharedBytes
-  fn advance(Self, Int) -> Unit raise BufferError
-  fn copy_to(Self, MutArrayView[Byte]) -> Int
+  fn advance(Self, Int32) -> Unit raise BufferError
+  fn copy_to(Self, MutArrayView[Byte]) -> Int32
   fn get_u8(Self) -> Byte raise BufferError = _
-  fn get_i8(Self) -> Int raise BufferError = _
+  fn get_i8(Self) -> Int32 raise BufferError = _
   fn get_u16_be(Self) -> UInt16 raise BufferError = _
   fn get_u16_le(Self) -> UInt16 raise BufferError = _
   fn get_i16_be(Self) -> Int16 raise BufferError = _
   fn get_i16_le(Self) -> Int16 raise BufferError = _
-  fn get_u32_be(Self) -> UInt raise BufferError = _
-  fn get_u32_le(Self) -> UInt raise BufferError = _
-  fn get_i32_be(Self) -> Int raise BufferError = _
-  fn get_i32_le(Self) -> Int raise BufferError = _
+  fn get_u32_be(Self) -> UInt32 raise BufferError = _
+  fn get_u32_le(Self) -> UInt32 raise BufferError = _
+  fn get_i32_be(Self) -> Int32 raise BufferError = _
+  fn get_i32_le(Self) -> Int32 raise BufferError = _
   fn get_f32_be(Self) -> Float raise BufferError = _
   fn get_f32_le(Self) -> Float raise BufferError = _
   fn get_u64_be(Self) -> UInt64 raise BufferError = _
@@ -90,8 +90,8 @@ impl Buf with fn get_u32_le(self) {
     raise BufferError::Underflow(4, Buf::remaining(self))
   }
   let mut value = 0U
-  for shift in [0, 8, 16, 24] {
-    value = value | (Buf::get_u8(self).to_uint() << shift)
+  for i in 0..<4 {
+    value = value | (Buf::get_u8(self).to_uint() << (i * 8))
   }
   value
 }
@@ -134,8 +134,8 @@ impl Buf with fn get_u64_le(self) {
     raise BufferError::Underflow(8, Buf::remaining(self))
   }
   let mut value = 0UL
-  for shift in [0, 8, 16, 24, 32, 40, 48, 56] {
-    value = value | (Buf::get_u8(self).to_uint64() << shift)
+  for i in 0..<8 {
+    value = value | (Buf::get_u8(self).to_uint64() << (i * 8))
   }
   value
 }
@@ -186,54 +186,24 @@ pub impl Buf for BytesCursor with fn get_u8(self) {
 }
 
 ///|
-pub impl Buf for BytesCursor with fn get_u16_be(self) {
-  self.get_u16_be()
-}
-
-///|
-pub impl Buf for BytesCursor with fn get_u16_le(self) {
-  self.get_u16_le()
-}
-
-///|
-pub impl Buf for BytesCursor with fn get_u32_be(self) {
-  self.get_u32_be()
-}
-
-///|
-pub impl Buf for BytesCursor with fn get_u32_le(self) {
-  self.get_u32_le()
-}
-
-///|
-pub impl Buf for BytesCursor with fn get_u64_be(self) {
-  self.get_u64_be()
-}
-
-///|
-pub impl Buf for BytesCursor with fn get_u64_le(self) {
-  self.get_u64_le()
-}
-
-///|
 /// Mutable byte construction operations.
 pub(open) trait BufMut {
-  fn remaining_mut(Self) -> Int
+  fn remaining_mut(Self) -> Int32
   fn has_remaining_mut(Self) -> Bool = _
-  fn reserve(Self, Int) -> Unit raise BufferError
+  fn reserve(Self, Int32) -> Unit raise BufferError
   fn put_byte(Self, Byte) -> Unit raise BufferError
   fn put_slice(Self, ArrayView[Byte]) -> Unit raise BufferError
   fn put_bytes_view(Self, BytesView) -> Unit raise BufferError = _
   fn put_bytes(Self, SharedBytes) -> Unit raise BufferError
-  fn put_i8(Self, Int) -> Unit raise BufferError = _
+  fn put_i8(Self, Int32) -> Unit raise BufferError = _
   fn put_u16_be(Self, UInt16) -> Unit raise BufferError = _
   fn put_u16_le(Self, UInt16) -> Unit raise BufferError = _
   fn put_i16_be(Self, Int16) -> Unit raise BufferError = _
   fn put_i16_le(Self, Int16) -> Unit raise BufferError = _
-  fn put_u32_be(Self, UInt) -> Unit raise BufferError = _
-  fn put_u32_le(Self, UInt) -> Unit raise BufferError = _
-  fn put_i32_be(Self, Int) -> Unit raise BufferError = _
-  fn put_i32_le(Self, Int) -> Unit raise BufferError = _
+  fn put_u32_be(Self, UInt32) -> Unit raise BufferError = _
+  fn put_u32_le(Self, UInt32) -> Unit raise BufferError = _
+  fn put_i32_be(Self, Int32) -> Unit raise BufferError = _
+  fn put_i32_le(Self, Int32) -> Unit raise BufferError = _
   fn put_f32_be(Self, Float) -> Unit raise BufferError = _
   fn put_f32_le(Self, Float) -> Unit raise BufferError = _
   fn put_u64_be(Self, UInt64) -> Unit raise BufferError = _

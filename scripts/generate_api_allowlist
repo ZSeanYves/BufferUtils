@@ -17,32 +17,12 @@ trap 'rm -f "$temporary"' EXIT
     package=${file#src/}
     package=${package%/pkg.generated.mbti}
     awk -v package="$package" '
-      function emit(line) {
-        print package "|" line
-      }
-      /^pub\(open\) trait / {
-        emit($0)
-        in_trait = 1
-        next
-      }
-      /^pub\(all\) (struct|enum) / {
-        emit($0)
-        in_public_block = 1
-        next
-      }
-      /^pub (suberror|struct|enum|fn|async fn|impl)/ {
-        emit($0)
-        in_trait = 0
-        in_public_block = 0
-        next
-      }
-      in_trait && /^  fn / {
-        emit($0)
-        next
-      }
-      in_public_block {
-        emit($0)
-        if ($0 ~ /^}/) in_public_block = 0
+      # Keep whole declarations, including readable fields, async methods
+      # and error variants. Ignore module headers and the import block.
+      block || /^(pub[ (]|type |#)/ {
+        print package "|" $0
+        if (/\{$/) block = 1
+        if (/^}/) block = 0
       }
     ' "$file"
   done

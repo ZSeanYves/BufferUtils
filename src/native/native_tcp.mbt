@@ -8,21 +8,23 @@ fn native_host(host : String) -> Bytes raise @io.IoError {
 
 ///|
 /// Portable IP address family returned by native sockets.
+#derive(Eq, @debug.Debug)
 pub(all) enum SocketAddressFamily {
   Ipv4
   Ipv6
-} derive(Eq, @debug.Debug)
+}
 
 ///|
 /// Numeric native socket address.
 ///
 /// `family` identifies IPv4 or IPv6, `host` is the numeric address text, and
 /// `port` is the local or peer TCP port.
+#derive(Eq, @debug.Debug)
 pub(all) struct SocketAddress {
   family : SocketAddressFamily
   host : String
-  port : Int
-} derive(Eq, @debug.Debug)
+  port : Int32
+}
 
 ///|
 fn socket_address(
@@ -62,21 +64,21 @@ fn socket_address(
   let host = @utf8.decode(encoded[:]) catch {
     _ => raise @io.io_error(@io.InvalidData, context)
   }
-  { family, host, port }
+  { family, host, port, }
 }
 
 ///|
 /// A blocking native TCP byte stream.
 pub struct NativeTcpStream {
   host : String
-  port : Int
+  port : Int32
   handle : NativeSocketHandle
 }
 
 ///|
 pub fn NativeTcpStream::connect(
   host : String,
-  port : Int,
+  port : Int32,
 ) -> NativeTcpStream raise @io.IoError {
   let encoded = native_host(host)
   let handle = native_tcp_connect_ffi(encoded, encoded.length(), port)
@@ -88,7 +90,7 @@ pub fn NativeTcpStream::connect(
       raw_code=native_tcp_os_error_ffi(handle),
     )
   }
-  { host, port, handle }
+  { host, port, handle, }
 }
 
 ///|
@@ -139,15 +141,7 @@ pub impl @io.Read for NativeTcpStream with fn read_fixed(
 
 ///|
 pub impl @io.Read for NativeTcpStream with fn read_vectored(self, destinations) {
-  let count = Int::min(destinations.length(), 64)
-  let buffers = FixedArray::make(count, FixedArray::make(0, (0).to_byte()))
-  let offsets = FixedArray::make(count, 0)
-  let lengths = FixedArray::make(count, 0)
-  for i in 0..<count {
-    buffers[i] = destinations[i].data()
-    offsets[i] = destinations[i].offset()
-    lengths[i] = destinations[i].len()
-  }
+  let (buffers, offsets, lengths, count) = read_vectors(destinations)
   let result = native_tcp_read_vectored_ffi(
     self.handle,
     buffers,
@@ -192,16 +186,29 @@ pub impl @io.Write for NativeTcpStream with fn write(self, src, offset, length) 
 }
 
 ///|
-pub impl @io.Write for NativeTcpStream with fn write_vectored(self, sources) {
-  let count = Int::min(sources.length(), 64)
-  let buffers = FixedArray::make(count, b"")
-  let offsets = FixedArray::make(count, 0)
-  let lengths = FixedArray::make(count, 0)
-  for i in 0..<count {
-    buffers[i] = sources[i].data()
-    offsets[i] = sources[i].offset()
-    lengths[i] = sources[i].len()
+/// Send one range directly from a mapping. The mapping cursor is unchanged,
+/// and the caller must handle short writes as with Write::write.
+pub fn NativeTcpStream::write_mapped(
+  self : NativeTcpStream,
+  source : MappedBytes,
+  offset~ : Int32 = 0,
+  len~ : Int32 = source.len() - offset,
+) -> Int32 raise @io.IoError {
+  let n = native_tcp_write_mapped_ffi(self.handle, source.handle, offset, len)
+  if n < 0 {
+    raise native_error(
+      "tcp write_mapped",
+      self.host,
+      -n,
+      raw_code=native_tcp_os_error_ffi(self.handle),
+    )
   }
+  n
+}
+
+///|
+pub impl @io.Write for NativeTcpStream with fn write_vectored(self, sources) {
+  let (buffers, offsets, lengths, count) = write_vectors(sources)
   let result = native_tcp_write_vectored_ffi(
     self.handle,
     buffers,
@@ -278,8 +285,8 @@ pub fn NativeTcpStream::shutdown_both(
 ///|
 pub fn NativeTcpStream::set_timeouts(
   self : NativeTcpStream,
-  read_ms : Int,
-  write_ms : Int,
+  read_ms : Int32,
+  write_ms : Int32,
 ) -> Unit raise @io.IoError {
   if read_ms < 0 || write_ms < 0 {
     raise @io.io_error(@io.InvalidInput, "tcp timeout", path=self.host)
@@ -293,7 +300,7 @@ pub fn NativeTcpStream::set_timeouts(
 ///|
 pub fn NativeTcpStream::read_timeout_ms(
   self : NativeTcpStream,
-) -> Int? raise @io.IoError {
+) -> Int32? raise @io.IoError {
   let timeout = native_tcp_read_timeout_ffi(self.handle)
   if timeout < 0 {
     raise native_error("tcp read_timeout", self.host, -timeout)
@@ -308,7 +315,7 @@ pub fn NativeTcpStream::read_timeout_ms(
 ///|
 pub fn NativeTcpStream::write_timeout_ms(
   self : NativeTcpStream,
-) -> Int? raise @io.IoError {
+) -> Int32? raise @io.IoError {
   let timeout = native_tcp_write_timeout_ffi(self.handle)
   if timeout < 0 {
     raise native_error("tcp write_timeout", self.host, -timeout)
@@ -337,7 +344,7 @@ pub fn NativeTcpStream::peer_addr(
 ///|
 pub fn NativeTcpStream::local_port(
   self : NativeTcpStream,
-) -> Int raise @io.IoError {
+) -> Int32 raise @io.IoError {
   let port = native_tcp_local_port_ffi(self.handle)
   if port < 0 {
     raise native_error("tcp local_port", self.host, -port)
@@ -348,7 +355,7 @@ pub fn NativeTcpStream::local_port(
 ///|
 pub fn NativeTcpStream::peer_port(
   self : NativeTcpStream,
-) -> Int raise @io.IoError {
+) -> Int32 raise @io.IoError {
   let port = native_tcp_peer_port_ffi(self.handle)
   if port < 0 {
     raise native_error("tcp peer_port", self.host, -port)
@@ -384,7 +391,7 @@ pub struct NativeTcpListener {
 ///|
 pub fn NativeTcpListener::bind(
   host : String,
-  port : Int,
+  port : Int32,
 ) -> NativeTcpListener raise @io.IoError {
   let encoded = native_host(host)
   let handle = native_tcp_listen_ffi(encoded, encoded.length(), port)
@@ -396,13 +403,13 @@ pub fn NativeTcpListener::bind(
       raw_code=native_tcp_os_error_ffi(handle),
     )
   }
-  { host, handle }
+  { host, handle, }
 }
 
 ///|
 pub fn NativeTcpListener::local_port(
   self : NativeTcpListener,
-) -> Int raise @io.IoError {
+) -> Int32 raise @io.IoError {
   let port = native_tcp_local_port_ffi(self.handle)
   if port < 0 {
     raise native_error(
@@ -435,7 +442,7 @@ pub fn NativeTcpListener::accept(
       raw_code=native_tcp_os_error_ffi(handle),
     )
   }
-  { host: self.host, port: self.local_port(), handle }
+  { host: self.host, port: self.local_port(), handle, }
 }
 
 ///|

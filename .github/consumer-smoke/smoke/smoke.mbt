@@ -21,10 +21,12 @@ pub fn sync_native_smoke() -> Unit raise {
 
 ///|
 pub async fn async_smoke() -> Unit {
-  let source = @asyncio.AsyncMemoryReader::new(b"async-smoke"[:])
+  let bytes = b"async-smoke"
+  let source = @asyncio.AsyncMemoryReader::new(bytes[:])
   let destination = @asyncio.AsyncMemoryWriter::new()
   let progress = @asyncio.copy(source, destination, buffer_size=4)
-  guard progress == 11 && destination.to_bytes() == b"async-smoke" else {
+  let result = destination.to_shared_bytes()
+  guard progress == 11L && physical_equal(result.as_bytes_view().data(), bytes) && result.to_bytes() == bytes else {
     abort("asynchronous copy smoke test failed")
   }
 }

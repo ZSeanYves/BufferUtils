@@ -2,16 +2,26 @@
 
 ## Scope
 
+See the [rc.3 review](RC3.md) for local measurements after the Core async
+migration. The Rust comparison's `async_copy` uses a repeating reader and a
+counting writer. Both fixtures copy bytes. The shared memory-to-duplex path
+has independent backing-identity tests. The two paths answer different
+questions about performance.
+
 Performance evidence separates library behavior from benchmark fixtures, MoonBit
 runtime/compiler cost, async scheduling, operating-system variance, and shared
 runner noise. Passing a regression gate does not mean that BufferUtils equals
 Rust.
 
-The comparison uses Rust 1.97.1, `bytes` 1.12.1, and Tokio 1.53.1. MoonBit is
+The comparison uses Rust 1.101.0, `bytes` 1.12.2, and Tokio 1.55.0. MoonBit is
 the latest nightly installed by the CI runner, whose complete identity is
 uploaded with each artifact.
 
-## Latest verified CI result
+See the [December 2026 audit](AUDIT_2026-12-26.md) for the local macOS arm64
+comparison with these versions. The committed baseline remains specific to
+Ubuntu x86-64.
+
+## Historical CI result with Rust 1.97.1, `bytes` 1.12.1 and Tokio 1.53.1
 
 The complete final run was [31311385990](https://github.com/ZSeanYves/BufferUtils/actions/runs/31311385990).
 All validation, sanitizer, coverage, contract, and performance jobs passed.
@@ -118,7 +128,8 @@ baseline remain unchanged.
 - Small synchronous I/O retains trait dispatch, result construction, range
   validation, and repeated call boundaries.
 - Async copy retains coroutine suspension, cancellation protection, and
-  scheduler work even after the short-write loop was fused.
+  scheduler work. The current copy loop reuses `AsyncWrite::write_all` inside
+  a protected chunk and flushes the destination at EOF.
 - COW growth and detach capacity are tested separately from steady-state RSS.
 - `perf` may be unavailable on hosted runners; Callgrind or the equivalent
   unprivileged profile is retained instead.

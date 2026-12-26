@@ -1,27 +1,32 @@
 ///|
 /// The origin used by asynchronous seek operations.
+#derive(Eq, @debug.Debug)
 pub(all) enum AsyncSeekFrom {
   Start(Int64)
   Current(Int64)
   End(Int64)
-} derive(Eq, @debug.Debug)
+}
 
 ///|
 /// A cancellation-aware asynchronous byte reader.
+/// Use the caller's destination only until the read returns.
 pub(open) trait AsyncRead {
-  async fn read(Self, FixedArray[Byte], offset? : Int, max_len? : Int) -> Int
-  async fn read_exact(Self, FixedArray[Byte], offset? : Int, len? : Int) -> Unit = _
+  async fn read(Self, FixedArray[Byte], offset? : Int32, max_len? : Int32) -> Int32
+  /// Return an owned range of at most max_len bytes, empty at EOF.
+  /// None leaves the stream untouched and requests the reusable buffer path.
+  async fn try_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? = _
+  async fn read_exact(Self, FixedArray[Byte], offset? : Int32, len? : Int32) -> Unit = _
   async fn read_to_end(Self) -> Bytes = _
   async fn read_u8(Self) -> Byte = _
-  async fn read_i8(Self) -> Int = _
+  async fn read_i8(Self) -> Int32 = _
   async fn read_u16_be(Self) -> UInt16 = _
   async fn read_u16_le(Self) -> UInt16 = _
   async fn read_i16_be(Self) -> Int16 = _
   async fn read_i16_le(Self) -> Int16 = _
-  async fn read_u32_be(Self) -> UInt = _
-  async fn read_u32_le(Self) -> UInt = _
-  async fn read_i32_be(Self) -> Int = _
-  async fn read_i32_le(Self) -> Int = _
+  async fn read_u32_be(Self) -> UInt32 = _
+  async fn read_u32_le(Self) -> UInt32 = _
+  async fn read_i32_be(Self) -> Int32 = _
+  async fn read_i32_le(Self) -> Int32 = _
   async fn read_f32_be(Self) -> Float = _
   async fn read_f32_le(Self) -> Float = _
   async fn read_u64_be(Self) -> UInt64 = _
@@ -35,31 +40,17 @@ pub(open) trait AsyncRead {
 ///|
 async fn[R : AsyncRead] read_unsigned(
   reader : R,
-  width : Int,
+  width : Int32,
   little_endian : Bool,
 ) -> UInt64 {
   let data = FixedArray::make(width, (0).to_byte())
   AsyncRead::read_exact(reader, data)
-  let bytes = data.unsafe_reinterpret_as_bytes()
-  if width == 1 {
-    bytes[0].to_uint64()
-  } else if width == 2 {
-    if little_endian {
-      bytes.unsafe_read_uint16_le(0).to_uint64()
-    } else {
-      bytes.unsafe_read_uint16_be(0).to_uint64()
-    }
-  } else if width == 4 {
-    if little_endian {
-      bytes.unsafe_read_uint32_le(0).to_uint64()
-    } else {
-      bytes.unsafe_read_uint32_be(0).to_uint64()
-    }
-  } else if little_endian {
-    bytes.unsafe_read_uint64_le(0)
-  } else {
-    bytes.unsafe_read_uint64_be(0)
+  let mut value = 0UL
+  for i in 0..<width {
+    let index = if little_endian { width - 1 - i } else { i }
+    value = (value << 8) | data[index].to_uint64()
   }
+  value
 }
 
 ///|
@@ -158,33 +149,58 @@ impl AsyncRead with fn read_f64_le(self) {
 }
 
 ///|
+/// Validate progress before publishing it to a buffer or consuming it.
+#inline
+async fn[R : AsyncRead] read_checked(
+  reader : R,
+  destination : FixedArray[Byte],
+  offset : Int32,
+  len : Int32,
+) -> Int32 {
+  checked_read_count(
+    AsyncRead::read(reader, destination, offset~, max_len=len),
+    len,
+  )
+}
+
+///|
+#inline
+fn checked_read_count(
+  count : Int32,
+  len : Int32,
+) -> Int32 raise @syncio.IoError {
+  if count < 0 || count > len {
+    raise @syncio.io_error(@syncio.ContractViolation, "async read")
+  }
+  count
+}
+
+///|
 impl AsyncRead with fn read_exact(
   self,
   destination,
-  offset? = 0,
-  len? = destination.length() - offset,
+  offset~ = 0,
+  len~ = destination.length() - offset,
 ) {
   if offset < 0 || len < 0 || offset > destination.length() - len {
     raise @syncio.io_error(@syncio.InvalidInput, "async read_exact")
   }
   for progress = 0; progress < len; {
-    let count = self.read(
+    let count = read_checked(
+      self,
       destination,
-      offset=offset + progress,
-      max_len=len - progress,
-    )
+      offset + progress,
+      len - progress,
+    ) catch {
+      @syncio.IoError::Io(_) as err =>
+        raise err.add_progress(progress.to_int64())
+      err => raise err
+    }
     if count == 0 {
       raise @syncio.io_error(
         @syncio.UnexpectedEof,
         "async read_exact",
-        progress~,
-      )
-    }
-    if count < 0 || count > len - progress {
-      raise @syncio.io_error(
-        @syncio.ContractViolation,
-        "async read_exact",
-        progress~,
+        progress=progress.to_int64(),
       )
     }
     continue progress + count
@@ -192,39 +208,36 @@ impl AsyncRead with fn read_exact(
 }
 
 ///|
+impl AsyncRead with fn try_read_shared(_self, max_len~) {
+  ignore(max_len)
+  None
+}
+
+///|
 impl AsyncRead with fn read_to_end(self) {
-  let output = @buffer.BytesMut::new(capacity=8192)
-  let scratch = FixedArray::make(8192, (0).to_byte())
-  while true {
-    let count = self.read(scratch)
-    if count == 0 {
-      break
-    }
-    if count < 0 || count > scratch.length() {
-      raise @syncio.io_error(@syncio.ContractViolation, "async read_to_end")
-    }
-    output.put_bytes_view(scratch.unsafe_reinterpret_as_bytes()[0:count])
-  }
-  output.freeze().to_bytes()
+  read_to_shared_bytes(self).to_bytes()
 }
 
 ///|
 /// A cancellation-aware asynchronous byte writer.
+/// Copy any bytes that need to outlive the write, including queued output.
 pub(open) trait AsyncWrite {
-  async fn write(Self, Bytes, offset~ : Int, len~ : Int) -> Int
+  async fn write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32
+  /// The range is immutable and may be retained after this call.
+  async fn write_shared(Self, @buffer.SharedBytes) -> Int32 = _
   async fn flush(Self) -> Unit
   async fn shutdown(Self) -> Unit = _
-  async fn write_all(Self, Bytes, offset? : Int, len? : Int) -> Unit = _
+  async fn write_all(Self, Bytes, offset? : Int32, len? : Int32) -> Unit = _
   async fn write_u8(Self, Byte) -> Unit = _
-  async fn write_i8(Self, Int) -> Unit = _
+  async fn write_i8(Self, Int32) -> Unit = _
   async fn write_u16_be(Self, UInt16) -> Unit = _
   async fn write_u16_le(Self, UInt16) -> Unit = _
   async fn write_i16_be(Self, Int16) -> Unit = _
   async fn write_i16_le(Self, Int16) -> Unit = _
-  async fn write_u32_be(Self, UInt) -> Unit = _
-  async fn write_u32_le(Self, UInt) -> Unit = _
-  async fn write_i32_be(Self, Int) -> Unit = _
-  async fn write_i32_le(Self, Int) -> Unit = _
+  async fn write_u32_be(Self, UInt32) -> Unit = _
+  async fn write_u32_le(Self, UInt32) -> Unit = _
+  async fn write_i32_be(Self, Int32) -> Unit = _
+  async fn write_i32_le(Self, Int32) -> Unit = _
   async fn write_f32_be(Self, Float) -> Unit = _
   async fn write_f32_le(Self, Float) -> Unit = _
   async fn write_u64_be(Self, UInt64) -> Unit = _
@@ -239,7 +252,7 @@ pub(open) trait AsyncWrite {
 async fn[W : AsyncWrite] write_integer(
   writer : W,
   value : UInt64,
-  width : Int,
+  width : Int32,
   little_endian : Bool,
 ) -> Unit {
   let buffer = FixedArray::make(width, (0).to_byte())
@@ -356,22 +369,30 @@ impl AsyncWrite with fn shutdown(self) {
 impl AsyncWrite with fn write_all(
   self,
   source,
-  offset? = 0,
-  len? = source.length() - offset,
+  offset~ = 0,
+  len~ = source.length() - offset,
 ) {
   if offset < 0 || len < 0 || offset > source.length() - len {
     raise @syncio.io_error(@syncio.InvalidInput, "async write_all")
   }
   for progress = 0; progress < len; {
-    let count = self.write(source, offset=offset + progress, len=len - progress)
+    let count = self.write(source, offset=offset + progress, len=len - progress) catch {
+      @syncio.IoError::Io(_) as err =>
+        raise err.add_progress(progress.to_int64())
+      err => raise err
+    }
     if count == 0 {
-      raise @syncio.io_error(@syncio.WriteZero, "async write_all", progress~)
+      raise @syncio.io_error(
+        @syncio.WriteZero,
+        "async write_all",
+        progress=progress.to_int64(),
+      )
     }
     if count < 0 || count > len - progress {
       raise @syncio.io_error(
         @syncio.ContractViolation,
         "async write_all",
-        progress~,
+        progress=progress.to_int64(),
       )
     }
     continue progress + count
@@ -383,7 +404,7 @@ pub(open) trait AsyncBufRead: AsyncRead {
   /// The returned view borrows the reader's internal fixed buffer and is
   /// invalidated by the next reader operation.
   async fn fill_buf(Self) -> ArrayView[Byte]
-  fn consume(Self, Int) -> Unit raise @syncio.IoError
+  fn consume(Self, Int32) -> Unit raise @syncio.IoError
   async fn has_data_left(Self) -> Bool = _
   async fn read_until(Self, Byte) -> Bytes = _
 }
@@ -421,9 +442,9 @@ impl AsyncBufRead with fn read_until(self, delimiter) {
       let doubled = if output.capacity() > 1073741823 {
         2147483647
       } else {
-        Int::max(1, output.capacity() * 2)
+        Int32::max(1, output.capacity() * 2)
       }
-      output.reserve_capacity(Int::max(required, doubled))
+      output.reserve_capacity(Int32::max(required, doubled))
     }
     output.resize(required, (0).to_byte())
     chunk[0:consumed].blit_to(output, dst_offset=output_start)
@@ -464,31 +485,51 @@ pub async fn[R : AsyncRead] read_to_end(reader : R) -> Bytes {
 }
 
 ///|
-/// Read all remaining bytes into immutable shared storage. The scratch-buffer
-/// append is protected as one cancellation unit after each async read, so a
-/// completed read cannot be silently discarded by cancellation.
+/// Read all remaining bytes, preserving a contiguous shared backing when possible.
 pub async fn[R : AsyncRead] read_to_shared_bytes(
   reader : R,
 ) -> @buffer.SharedBytes {
-  let output = @buffer.BytesMut::new(capacity=8192)
-  let scratch = FixedArray::make(8192, (0).to_byte())
-  while true {
-    let count = AsyncRead::read(reader, scratch)
-    if count == 0 {
-      break
-    }
-    if count < 0 || count > scratch.length() {
-      raise @syncio.io_error(
-        @syncio.ContractViolation,
-        "async read_to_shared_bytes",
-        progress=output.len(),
-      )
-    }
-    @async.protect_from_cancel(() => {
-      output.put_bytes_view(scratch.unsafe_reinterpret_as_bytes()[0:count])
-    })
+  let chunk_size = 8192
+  // A shared reader can transfer its payload. A plain reader can instead
+  // fill the final allocation directly, avoiding a scratch-to-sink copy.
+  if AsyncRead::try_read_shared(reader, max_len=chunk_size) is Some(first) {
+    let output = AsyncMemoryWriter::new()
+    ignore(copy_chunks(reader, output, chunk_size, first~))
+    return output.to_shared_bytes()
   }
-  output.freeze()
+  let mut data = FixedArray::make(chunk_size, b'\x00')
+  let mut used = 0
+  try {
+    while true {
+      if used == data.length() {
+        // Avoid growing a full buffer just to discover EOF.
+        let probe = FixedArray::make(1, b'\x00')
+        if read_checked(reader, probe, 0, 1) == 0 {
+          break
+        }
+        if used == 2147483647 {
+          raise @syncio.io_error(@syncio.OutOfMemory, "async shared read")
+        }
+        let capacity = if used > 1073741823 { 2147483647 } else { used * 2 }
+        let grown = FixedArray::make(capacity, b'\x00')
+        data.blit_to(grown, len=used)
+        grown[used] = probe[0]
+        data = grown
+        used += 1
+      } else {
+        let n = read_checked(reader, data, used, data.length() - used)
+        if n == 0 {
+          break
+        }
+        used += n
+      }
+      check_cancellation()
+    }
+  } catch {
+    @syncio.IoError::Io(_) as err => raise err.add_progress(used.to_int64())
+    err => raise err
+  }
+  @buffer.SharedBytes::unsafe_adopt_fixed_array(data, 0, used)
 }
 
 ///|
@@ -497,14 +538,22 @@ pub async fn[W : AsyncWrite] write_all(writer : W, bytes : Bytes) -> Unit {
 }
 
 ///|
-/// Write one shared range without materializing the payload. The borrowed
-/// view is converted to a Core Bytes value before the async write begins.
+impl AsyncWrite with fn write_shared(self, source) {
+  let (data, start) = {
+    let view = source.as_bytes_view()
+    (view.data(), view.start_offset())
+  }
+  self.write(data, offset=start, len=source.len())
+}
+
+///|
+/// Write one immutable range. A queue may retain its backing without copying.
 pub async fn[W : AsyncWrite] write_shared(
   writer : W,
   source : @buffer.SharedBytes,
-  offset? : Int = 0,
-  len? : Int = source.len() - offset,
-) -> Int {
+  offset~ : Int32 = 0,
+  len~ : Int32 = source.len() - offset,
+) -> Int32 {
   if offset < 0 || len < 0 || offset > source.len() - len {
     raise @syncio.io_error(
       @syncio.InvalidInput,
@@ -512,15 +561,24 @@ pub async fn[W : AsyncWrite] write_shared(
       message="source range is invalid",
     )
   }
-  let (data, start) = {
-    let view = source.as_bytes_view()
-    (view.data(), view.start_offset() + offset)
-  }
-  let count = AsyncWrite::write(writer, data, offset=start, len~)
+  let count = AsyncWrite::write_shared(
+    writer,
+    source.slice(offset, offset + len),
+  )
   if count < 0 || count > len {
     raise @syncio.io_error(@syncio.ContractViolation, "async write_shared")
   }
   count
+}
+
+///|
+/// A ready stream may never suspend outside a protected operation. Observe a
+/// pending cancellation before starting another operation.
+#inline
+async fn check_cancellation() -> Unit noraise {
+  if @async.is_being_cancelled() {
+    @async.pause()
+  }
 }
 
 ///|
@@ -529,8 +587,8 @@ pub async fn[W : AsyncWrite] write_shared(
 pub async fn[W : AsyncWrite] write_all_shared(
   writer : W,
   source : @buffer.SharedBytes,
-  offset? : Int = 0,
-  len? : Int = source.len() - offset,
+  offset~ : Int32 = 0,
+  len~ : Int32 = source.len() - offset,
 ) -> Unit {
   if offset < 0 || len < 0 || offset > source.len() - len {
     raise @syncio.io_error(
@@ -539,30 +597,22 @@ pub async fn[W : AsyncWrite] write_all_shared(
       message="source range is invalid",
     )
   }
-  let (data, start) = {
-    let view = source.as_bytes_view()
-    (view.data(), view.start_offset() + offset)
-  }
   for progress = 0; progress < len; {
+    check_cancellation()
     let count = @async.protect_from_cancel(() => {
-      let count = AsyncWrite::write(
+      let count = write_shared(
         writer,
-        data,
-        offset=start + progress,
+        source,
+        offset=offset + progress,
         len=len - progress,
       )
       if count == 0 {
         raise @syncio.io_error(@syncio.WriteZero, "async write_all_shared")
       }
-      if count < 0 || count > len - progress {
-        raise @syncio.io_error(
-          @syncio.ContractViolation,
-          "async write_all_shared",
-        )
-      }
       count
     }) catch {
-      @syncio.IoError::Io(_) as error => raise error.add_progress(progress)
+      @syncio.IoError::Io(_) as error =>
+        raise error.add_progress(progress.to_int64())
       error => raise error
     }
     continue progress + count

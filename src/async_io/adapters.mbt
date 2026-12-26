@@ -1,20 +1,69 @@
 ///|
+fn check_range(
+  size : Int32,
+  offset : Int32,
+  len : Int32,
+  operation : String,
+) -> Unit raise @syncio.IoError {
+  if offset < 0 || len < 0 || offset > size - len {
+    raise @syncio.io_error(@syncio.InvalidInput, operation)
+  }
+}
+
+///|
+/// Core rejects empty destinations. BufferUtils treats a valid empty read as
+/// a no-op, including for a stream with unread data in its controller.
+async fn[R : @runtime_io.BinaryReader] read_into(
+  reader : R,
+  destination : FixedArray[Byte],
+  offset : Int32,
+  max_len : Int32,
+  operation : String,
+) -> Int32 {
+  check_range(destination.length(), offset, max_len, operation)
+  if max_len == 0 {
+    return 0
+  }
+  @runtime_io.BinaryReader::read_into(
+    reader,
+    destination.mut_view(start=offset, end=offset + max_len),
+  ) catch {
+    err => raise map_async_error(operation, err)
+  }
+}
+
+///|
 pub impl AsyncRead for @fs.File with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
-  @runtime_io.Reader::read(self, destination, offset~, max_len~) catch {
-    err => raise map_async_error("async file read", err)
+  read_into(self, destination, offset, max_len, "async file read")
+}
+
+///|
+/// Only for unbuffered core File, FileView and Tcp. BinaryWriter::write
+/// retries internally and cannot report a short write to our caller.
+async fn[W : @runtime_io.BinaryWriter] write_once(
+  writer : W,
+  source : Bytes,
+  offset : Int32,
+  len : Int32,
+  operation : String,
+) -> Int32 {
+  check_range(source.length(), offset, len, operation)
+  if len == 0 {
+    return 0
+  }
+  @runtime_io.BinaryWriterImpl::raw_write_impl(writer, source, offset~, len~) catch {
+    err => raise map_async_error(operation, err)
   }
 }
 
 ///|
 pub impl AsyncWrite for @fs.File with fn write(self, source, offset~, len~) {
-  @runtime_io.Writer::write_once(self, source, offset~, len~) catch {
-    err => raise map_async_error("async file write", err)
-  }
+  write_once(self, source, offset, len, "async file write")
 }
 
 ///|
@@ -28,19 +77,15 @@ pub impl AsyncWrite for @fs.File with fn flush(self) {
 pub impl AsyncRead for @socket.Tcp with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
-  @runtime_io.Reader::read(self, destination, offset~, max_len~) catch {
-    err => raise map_async_error("async tcp read", err)
-  }
+  read_into(self, destination, offset, max_len, "async tcp read")
 }
 
 ///|
 pub impl AsyncWrite for @socket.Tcp with fn write(self, source, offset~, len~) {
-  @runtime_io.Writer::write_once(self, source, offset~, len~) catch {
-    err => raise map_async_error("async tcp write", err)
-  }
+  write_once(self, source, offset, len, "async tcp write")
 }
 
 ///|
@@ -62,6 +107,17 @@ pub impl AsyncWrite for @socket.Tcp with fn shutdown(self) {
 }
 
 ///|
+async fn open_file(
+  path : StringView,
+  mode~ : @fs.Mode,
+  create_mode~ : @fs.CreateMode = @fs.OpenExisting,
+) -> @fs.File {
+  @fs.open(path, mode~, create_mode~) catch {
+    err => raise map_async_error("async file open", err)
+  }
+}
+
+///|
 /// A file adapter with an explicit offset independent from the runtime stream.
 pub struct AsyncFile {
   file : @fs.File
@@ -71,13 +127,13 @@ pub struct AsyncFile {
 
 ///|
 pub async fn AsyncFile::open_read(path : StringView) -> AsyncFile {
-  { file: @fs.open(path, mode=@fs.ReadOnly), position: 0L, closed: false }
+  { file: open_file(path, mode=@fs.ReadOnly), position: 0L, closed: false, }
 }
 
 ///|
 pub async fn AsyncFile::create(path : StringView) -> AsyncFile {
   {
-    file: @fs.open(path, mode=@fs.ReadWrite, create_mode=@fs.CreateOrTruncate),
+    file: open_file(path, mode=@fs.ReadWrite, create_mode=@fs.CreateOrTruncate),
     position: 0L,
     closed: false,
   }
@@ -87,20 +143,19 @@ pub async fn AsyncFile::create(path : StringView) -> AsyncFile {
 pub impl AsyncRead for AsyncFile with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async file read")
   }
-  let count = self.file.read_at(
+  let count = read_into(
+    self.file.at(self.position),
     destination,
-    position=self.position,
-    offset~,
-    len=max_len,
-  ) catch {
-    err => raise map_async_error("async file read_at", err)
-  }
+    offset,
+    max_len,
+    "async file read_at",
+  )
   self.position += count.to_int64()
   count
 }
@@ -110,18 +165,23 @@ pub impl AsyncWrite for AsyncFile with fn write(self, source, offset~, len~) {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async file write")
   }
-  self.file.write_at(source[offset:offset + len], position=self.position) catch {
-    err => raise map_async_error("async file write_at", err)
-  }
-  self.position += len.to_int64()
-  len
+  let count = write_once(
+    self.file.at(self.position),
+    source,
+    offset,
+    len,
+    "async file write_at",
+  )
+  self.position += count.to_int64()
+  count
 }
 
 ///|
 pub impl AsyncWrite for AsyncFile with fn flush(self) {
-  self.file.sync() catch {
-    err => raise map_async_error("async file flush", err)
+  if self.closed {
+    raise @syncio.io_error(@syncio.Closed, "async file flush")
   }
+  AsyncWrite::flush(self.file)
 }
 
 ///|
@@ -148,7 +208,7 @@ pub impl AsyncSeek for AsyncFile with fn seek(self, from) {
 
 ///|
 pub impl AsyncSeek for AsyncFile with fn stream_position(self) {
-  self.seek(Current(0L))
+  AsyncSeek::seek(self, Current(0L))
 }
 
 ///|
@@ -174,24 +234,28 @@ pub struct AsyncTcpStream {
 ///|
 pub async fn AsyncTcpStream::connect(
   host : StringView,
-  port : Int,
+  port : Int32,
 ) -> AsyncTcpStream {
-  { stream: @socket.Tcp::connect_to_host(host, port~), closed: false }
+  if port < 0 || port > 65535 {
+    raise @syncio.io_error(@syncio.InvalidInput, "async tcp connect")
+  }
+  let stream = @socket.Tcp::connect_to_host(host, port=port.to_uint16()) catch {
+    err => raise map_async_error("async tcp connect", err)
+  }
+  { stream, closed: false, }
 }
 
 ///|
 pub impl AsyncRead for AsyncTcpStream with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async tcp read")
   }
-  @runtime_io.Reader::read(self.stream, destination, offset~, max_len~) catch {
-    err => raise map_async_error("async tcp read", err)
-  }
+  AsyncRead::read(self.stream, destination, offset~, max_len~)
 }
 
 ///|
@@ -204,9 +268,7 @@ pub impl AsyncWrite for AsyncTcpStream with fn write(
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async tcp write")
   }
-  @runtime_io.Writer::write_once(self.stream, source, offset~, len~) catch {
-    err => raise map_async_error("async tcp write", err)
-  }
+  AsyncWrite::write(self.stream, source, offset~, len~)
 }
 
 ///|
@@ -219,15 +281,7 @@ pub impl AsyncWrite for AsyncTcpStream with fn shutdown(self) {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async tcp shutdown")
   }
-  let status = async_tcp_shutdown_ffi(self.stream.fd(), 1)
-  if status != 0 {
-    raise @syncio.io_error(
-      @syncio.Backend,
-      "async tcp shutdown",
-      raw_code=status,
-      message="runtime TCP write-half shutdown failed",
-    )
-  }
+  AsyncWrite::shutdown(self.stream)
 }
 
 ///|
@@ -252,12 +306,23 @@ pub struct AsyncTcpListener {
 
 ///|
 pub async fn AsyncTcpListener::bind(address : String) -> AsyncTcpListener {
-  { server: @socket.TcpServer(@socket.Addr::parse(address)), closed: false }
+  let addr = @socket.Addr::parse(address) catch {
+    err =>
+      raise @syncio.io_error(
+        @syncio.InvalidInput,
+        "async tcp bind",
+        message=err.to_string(),
+      )
+  }
+  let server = @socket.TcpServer(addr) catch {
+    err => raise map_async_error("async tcp bind", err)
+  }
+  { server, closed: false, }
 }
 
 ///|
-pub fn AsyncTcpListener::local_port(self : AsyncTcpListener) -> Int {
-  self.server.addr.port()
+pub fn AsyncTcpListener::local_port(self : AsyncTcpListener) -> Int32 {
+  self.server.local_addr().port.to_int()
 }
 
 ///|
@@ -267,8 +332,10 @@ pub async fn AsyncTcpListener::accept(
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async tcp accept")
   }
-  let (stream, _) = self.server.accept()
-  { stream, closed: false }
+  let stream = self.server.accept() catch {
+    err => raise map_async_error("async tcp accept", err)
+  }
+  { stream, closed: false, }
 }
 
 ///|

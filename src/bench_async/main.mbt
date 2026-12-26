@@ -31,7 +31,7 @@ struct AsyncBenchCounters {
 
 ///|
 struct AsyncBenchStats {
-  iterations : Int
+  iterations : Int32
   median_us : Double
   p95_us : Double
   counters : AsyncBenchCounters
@@ -41,7 +41,7 @@ struct AsyncBenchStats {
 ///|
 struct RepeatingAsyncReader {
   data : FixedArray[Byte]
-  mut position : Int
+  mut position : Int32
   mut remaining_bytes : Int64
   mut calls : Int64
   mut bytes : Int64
@@ -51,8 +51,8 @@ struct RepeatingAsyncReader {
 impl @async_io.AsyncRead for RepeatingAsyncReader with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if self.remaining_bytes == 0L || max_len == 0 {
     return 0
@@ -60,10 +60,8 @@ impl @async_io.AsyncRead for RepeatingAsyncReader with fn read(
   if self.position == self.data.length() {
     self.position = 0
   }
-  let count = Int::min(
-    max_len,
-    Int::min(self.data.length() - self.position, self.remaining_bytes.to_int()),
-  )
+  let available = Int32::min(max_len, self.data.length() - self.position)
+  let count = Int64::min(self.remaining_bytes, available.to_int64()).to_int()
   self.data.blit_to(
     destination,
     src_offset=self.position,
@@ -82,7 +80,7 @@ struct CountingAsyncWriter {
   scratch : FixedArray[Byte]
   mut bytes : Int64
   mut calls : Int64
-  mut checksum : Int
+  mut checksum : Int32
 }
 
 ///|
@@ -92,7 +90,7 @@ impl @async_io.AsyncWrite for CountingAsyncWriter with fn write(
   offset~,
   len~,
 ) {
-  let count = Int::min(len, self.scratch.length())
+  let count = Int32::min(len, self.scratch.length())
   self.scratch.blit_from_bytes(0, source, offset, count)
   let mut checksum = self.checksum
   if count > 0 {
@@ -116,7 +114,7 @@ impl @async_io.AsyncWrite for CountingAsyncWriter with fn flush(_self) {
 }
 
 ///|
-fn pattern_bytes(len : Int) -> Array[Byte] {
+fn pattern_bytes(len : Int32) -> Array[Byte] {
   Array::makei(len, i => (i % 251).to_byte())
 }
 
@@ -133,13 +131,13 @@ fn median(samples : Array[Double]) -> Double {
 ///|
 fn p95(samples : Array[Double]) -> Double {
   let index = (samples.length() * 95 + 99) / 100 - 1
-  samples[Int::max(0, Int::min(index, samples.length() - 1))]
+  samples[Int32::max(0, Int32::min(index, samples.length() - 1))]
 }
 
 ///|
 async fn run_async_copy_once(
   payload : Array[Byte],
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncBenchCounters) {
   let total = payload.length().to_int64() * iterations.to_int64()
   let reader : RepeatingAsyncReader = {
@@ -159,7 +157,7 @@ async fn run_async_copy_once(
   let copied = @async_io.copy(reader, writer, buffer_size=8192)
   let elapsed = @mbench.monotonic_clock_end(started)
   benchmark_keeper.keep(writer.checksum)
-  if copied.to_int64() != total || writer.bytes != total {
+  if copied != total || writer.bytes != total {
     fail("async copy benchmark lost progress")
   }
   (
@@ -175,7 +173,7 @@ async fn run_async_copy_once(
 ///|
 async fn run_tcp_loopback_once(
   payload : Array[Byte],
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncBenchCounters) {
   let listener = @async_io.AsyncTcpListener::bind("127.0.0.1:0")
   let client = @async_io.AsyncTcpStream::connect(
@@ -208,14 +206,14 @@ async fn run_tcp_loopback_once(
   @async_io.AsyncClose::close(client)
   @async_io.AsyncClose::close(server)
   @async_io.AsyncClose::close(listener)
-  (elapsed.val, { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L })
+  (elapsed.val, { copied_bytes: 0L, underlying_calls: 0L, syscalls: 0L, })
 }
 
 ///|
 async fn run_case_once(
   name : String,
   payload : Array[Byte],
-  iterations : Int,
+  iterations : Int32,
 ) -> (Double, AsyncBenchCounters) {
   if name == "async_copy" {
     run_async_copy_once(payload, iterations)
@@ -225,16 +223,16 @@ async fn run_case_once(
 }
 
 ///|
-fn iteration_limit(name : String, payload_size : Int) -> Int {
+fn iteration_limit(name : String, payload_size : Int32) -> Int32 {
   if name == "async_copy" {
-    Int::max(1, 2147483647 / payload_size)
+    Int32::max(1, 2147483647 / payload_size)
   } else {
     maximum_iterations
   }
 }
 
 ///|
-fn workload_multiplier(name : String, payload_size : Int) -> Int {
+fn workload_multiplier(name : String, payload_size : Int32) -> Int32 {
   if name == "async_copy" && payload_size == 1024 {
     16
   } else if name == "async_copy" {
@@ -245,8 +243,8 @@ fn workload_multiplier(name : String, payload_size : Int) -> Int {
 }
 
 ///|
-fn parse_positive_int(value : StringView) -> Int? {
-  let parsed : Int = @string.from_str(value) catch { _ => return None }
+fn parse_positive_int(value : StringView) -> Int32? {
+  let parsed : Int32 = @string.from_str(value) catch { _ => return None }
   if parsed > 0 {
     Some(parsed)
   } else {
@@ -255,7 +253,7 @@ fn parse_positive_int(value : StringView) -> Int? {
 }
 
 ///|
-fn forced_iterations(name : String, size : Int) -> Int? raise @fs.IOError {
+fn forced_iterations(name : String, size : Int32) -> Int32? raise @fs.IOError {
   if !@fs.path_exists(shared_iterations_path) {
     return None
   }
@@ -281,7 +279,7 @@ fn forced_iterations(name : String, size : Int) -> Int? raise @fs.IOError {
 async fn measure_case(
   name : String,
   payload : Array[Byte],
-  initial_iterations : Int,
+  initial_iterations : Int32,
 ) -> AsyncBenchStats {
   let mut iterations = initial_iterations
   let limit = iteration_limit(name, payload.length())
@@ -291,17 +289,17 @@ async fn measure_case(
     Some(_) => abort("shared iteration count exceeds the async benchmark limit")
     None => ()
   }
-  iterations = Int::min(iterations, limit)
+  iterations = Int32::min(iterations, limit)
   let mut elapsed = 0.0
   while forced is None && elapsed < minimum_sample_us && iterations < limit {
     let (sample, _) = run_case_once(name, payload, iterations)
     elapsed = sample
     if elapsed < minimum_sample_us {
-      iterations = Int::min(limit, iterations * 2)
+      iterations = Int32::min(limit, iterations * 2)
     }
   }
   if forced is None {
-    iterations = Int::min(
+    iterations = Int32::min(
       limit,
       iterations * workload_multiplier(name, payload.length()),
     )
@@ -326,9 +324,9 @@ async fn measure_case(
     if forced is Some(_) ||
       median_us >= minimum_sample_us ||
       iterations >= limit {
-      return { iterations, median_us, p95_us: p95(samples), counters, samples }
+      return { iterations, median_us, p95_us: p95(samples), counters, samples, }
     }
-    iterations = Int::min(limit, iterations * 2)
+    iterations = Int32::min(limit, iterations * 2)
   }
   abort("unreachable async benchmark loop")
 }
@@ -341,11 +339,11 @@ fn throughput(bytes : Int64, micros : Double) -> Double {
 ///|
 async fn print_case(
   name : String,
-  size : Int,
-  batch : Int,
+  size : Int32,
+  batch : Int32,
   raw : StringBuilder,
   evidence : StringBuilder,
-  multiplier : Int,
+  multiplier : Int32,
 ) -> Unit {
   let payload = pattern_bytes(size)
   let stats = measure_case(name, payload, multiplier)
@@ -369,7 +367,7 @@ async fn print_case(
 }
 
 ///|
-fn selected_batch() -> Int {
+fn selected_batch() -> Int32 {
   let args = @env.args()
   if args.length() < 2 || args.length() > 4 {
     abort("usage: bench_async BATCH [CASE] [MULTIPLIER]")
@@ -383,7 +381,7 @@ fn selected_batch() -> Int {
 }
 
 ///|
-fn iteration_multiplier() -> Int {
+fn iteration_multiplier() -> Int32 {
   128
 }
 

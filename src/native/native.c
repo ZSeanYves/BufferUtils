@@ -1029,22 +1029,60 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_read_byte(void *payload, int32_t i
   return result;
 }
 
-MOONBIT_FFI_EXPORT moonbit_bytes_t bufferutils_mapped_copy(
-  void *payload, int32_t start, int32_t len
+MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_read_into(
+  void *payload, int32_t start, moonbit_bytes_t dst, int32_t offset, int32_t len
 ) {
   bufferutils_mapping_view *view = (bufferutils_mapping_view *)payload;
-  if (view == NULL) return moonbit_empty_int8_array;
+  if (view == NULL) return -BUFFERUTILS_V1_CLOSED;
   v1_view_lock(view);
   if (view->closed || view->owner == NULL ||
-      view->owner->error != BUFFERUTILS_V1_OK || start < 0 || len < 0 ||
-      (int64_t)start + len > view->len) {
+      view->owner->error != BUFFERUTILS_V1_OK) {
     v1_view_unlock(view);
-    return moonbit_empty_int8_array;
+    return -BUFFERUTILS_V1_CLOSED;
   }
-  moonbit_bytes_t result = moonbit_make_bytes_raw(len);
-  if (len > 0) memcpy(result, view->owner->data + view->offset + start, (size_t)len);
+  if (start < 0 || start > view->len || offset < 0 || len < 0 ||
+      (int64_t)offset + len > Moonbit_array_length(dst)) {
+    v1_view_unlock(view);
+    return -BUFFERUTILS_V1_INVALID_ARGUMENT;
+  }
+  if (len > view->len - start) len = (int32_t)(view->len - start);
+  if (len > 0) memcpy(dst + offset, view->owner->data + view->offset + start, (size_t)len);
+  v1_view_unlock(view);
+  return len;
+}
+
+/* Keep the mapping live for one synchronous write. Always acquire the view
+ * before the output lock. The raw address never escapes into a GC value. */
+static int32_t v1_write_mapped(
+  void *output, bufferutils_mapping_view *view, int32_t start, int32_t len,
+  int32_t (*write_once)(void *, const uint8_t *, int32_t, int32_t)
+) {
+  if (view == NULL) return -BUFFERUTILS_V1_CLOSED;
+  v1_view_lock(view);
+  int32_t result;
+  if (view->closed || view->owner == NULL || view->owner->error != BUFFERUTILS_V1_OK) {
+    result = -BUFFERUTILS_V1_CLOSED;
+  } else if (start < 0 || len < 0 || (int64_t)start + len > view->len) {
+    result = -BUFFERUTILS_V1_INVALID_ARGUMENT;
+  } else if (len == 0) {
+    result = 0;
+  } else {
+    result = write_once(output, view->owner->data + view->offset + start, 0, len);
+  }
   v1_view_unlock(view);
   return result;
+}
+
+MOONBIT_FFI_EXPORT int32_t bufferutils_file_write_mapped(
+  void *file, void *view, int32_t start, int32_t len
+) {
+  return v1_write_mapped(file, view, start, len, bufferutils_file_write);
+}
+
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_write_mapped(
+  void *socket, void *view, int32_t start, int32_t len
+) {
+  return v1_write_mapped(socket, view, start, len, bufferutils_tcp_write);
 }
 
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_find(void *payload, int32_t value) {
@@ -1060,14 +1098,14 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_find(void *payload, int32_t value)
     v1_view_unlock(view);
     return -BUFFERUTILS_V1_INVALID_ARGUMENT;
   }
-  for (int64_t i = 0; i < view->len; i++) {
-    if (view->owner->data[view->offset + i] == (uint8_t)value) {
-      v1_view_unlock(view);
-      return (int32_t)i;
-    }
+  int32_t result = -1;
+  if (view->len > 0) {
+    const uint8_t *data = view->owner->data + view->offset;
+    const uint8_t *found = memchr(data, value, (size_t)view->len);
+    if (found != NULL) result = (int32_t)(found - data);
   }
   v1_view_unlock(view);
-  return -1;
+  return result;
 }
 
 MOONBIT_FFI_EXPORT int32_t bufferutils_mapped_close(void *payload) {
@@ -1166,7 +1204,10 @@ MOONBIT_FFI_EXPORT void *bufferutils_tcp_accept(void *payload) {
   bufferutils_socket_payload *listener = (bufferutils_socket_payload *)payload;
   bufferutils_socket_payload *result = v1_socket_object(0);
   if (result == NULL) return NULL;
-  if (listener == NULL || listener->closed || !listener->listener) {
+  if (listener == NULL) return result;
+  v1_socket_lock(listener);
+  if (listener->closed || !listener->listener) {
+    v1_socket_unlock(listener);
     result->error = BUFFERUTILS_V1_CLOSED;
     return result;
   }
@@ -1174,6 +1215,7 @@ MOONBIT_FFI_EXPORT void *bufferutils_tcp_accept(void *payload) {
   SOCKET accepted = accept(listener->socket, NULL, NULL);
   if (accepted == INVALID_SOCKET) {
     result->os_error = WSAGetLastError();
+    v1_socket_unlock(listener);
     result->error = v1_status_from_os_error(result->os_error, BUFFERUTILS_V1_OPEN_FAILED);
     return result;
   }
@@ -1181,64 +1223,16 @@ MOONBIT_FFI_EXPORT void *bufferutils_tcp_accept(void *payload) {
   int accepted = accept(listener->socket, NULL, NULL);
   if (accepted < 0) {
     result->os_error = errno;
+    v1_socket_unlock(listener);
     result->error = v1_status_from_os_error(result->os_error, BUFFERUTILS_V1_OPEN_FAILED);
     return result;
   }
 #endif
+  v1_socket_unlock(listener);
   result->socket = accepted;
   result->closed = 0;
   result->error = BUFFERUTILS_V1_OK;
   return result;
-}
-
-MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_local_port(void *payload) {
-  bufferutils_socket_payload *socket = (bufferutils_socket_payload *)payload;
-  if (socket == NULL || socket->closed) return -BUFFERUTILS_V1_CLOSED;
-  struct sockaddr_storage address;
-#if defined(_WIN32)
-  int len = (int)sizeof(address);
-#else
-  socklen_t len = (socklen_t)sizeof(address);
-#endif
-  if (getsockname(socket->socket, (struct sockaddr *)&address, &len) != 0) {
-#if defined(_WIN32)
-    socket->os_error = WSAGetLastError();
-#else
-    socket->os_error = errno;
-#endif
-    socket->error = v1_status_from_os_error(socket->os_error, BUFFERUTILS_V1_OPEN_FAILED);
-    return -socket->error;
-  }
-  if (address.ss_family == AF_INET) {
-    return ntohs(((struct sockaddr_in *)&address)->sin_port);
-  }
-  if (address.ss_family == AF_INET6) {
-    return ntohs(((struct sockaddr_in6 *)&address)->sin6_port);
-  }
-  return -BUFFERUTILS_V1_OPEN_FAILED;
-}
-
-MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_peer_port(void *payload) {
-  bufferutils_socket_payload *socket = (bufferutils_socket_payload *)payload;
-  if (socket == NULL || socket->closed) return -BUFFERUTILS_V1_CLOSED;
-  struct sockaddr_storage address;
-#if defined(_WIN32)
-  int len = (int)sizeof(address);
-#else
-  socklen_t len = (socklen_t)sizeof(address);
-#endif
-  if (getpeername(socket->socket, (struct sockaddr *)&address, &len) != 0) {
-#if defined(_WIN32)
-    socket->os_error = WSAGetLastError();
-#else
-    socket->os_error = errno;
-#endif
-    socket->error = v1_status_from_os_error(socket->os_error, BUFFERUTILS_V1_OPEN_FAILED);
-    return -socket->error;
-  }
-  if (address.ss_family == AF_INET) return ntohs(((struct sockaddr_in *)&address)->sin_port);
-  if (address.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&address)->sin6_port);
-  return -BUFFERUTILS_V1_OPEN_FAILED;
 }
 
 static int v1_tcp_get_address(
@@ -1271,6 +1265,28 @@ static int v1_tcp_get_address(
   }
   v1_socket_unlock(socket);
   return status;
+}
+
+static int32_t v1_tcp_port(void *payload, int peer) {
+  struct sockaddr_storage address;
+#if defined(_WIN32)
+  int len = (int)sizeof(address);
+#else
+  socklen_t len = (socklen_t)sizeof(address);
+#endif
+  int status = v1_tcp_get_address(payload, peer, &address, &len);
+  if (status != 0) return status;
+  if (address.ss_family == AF_INET) return ntohs(((struct sockaddr_in *)&address)->sin_port);
+  if (address.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&address)->sin6_port);
+  return -BUFFERUTILS_V1_UNSUPPORTED;
+}
+
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_local_port(void *payload) {
+  return v1_tcp_port(payload, 0);
+}
+
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_peer_port(void *payload) {
+  return v1_tcp_port(payload, 1);
 }
 
 static int32_t v1_tcp_family(void *payload, int peer) {
@@ -1375,7 +1391,7 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_write(
 #if defined(_WIN32)
   int count = send(socket->socket, (const char *)src, len, 0);
 #else
-  int count = (int)send(socket->socket, src, (size_t)len, 0);
+  int count = (int)send(socket->socket, src, (size_t)len, MSG_NOSIGNAL);
 #endif
   if (count < 0) {
 #if defined(_WIN32)
@@ -1496,7 +1512,10 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_write_vectored(
     v1_socket_unlock(socket);
     return -BUFFERUTILS_V1_CLOSED;
   }
-  ssize_t result = writev(socket->socket, parts, used);
+  struct msghdr message = {0};
+  message.msg_iov = parts;
+  message.msg_iovlen = used;
+  ssize_t result = sendmsg(socket->socket, &message, MSG_NOSIGNAL);
   if (result < 0) {
     socket->os_error = errno;
     socket->error = v1_status_from_os_error(socket->os_error, BUFFERUTILS_V1_WRITE_FAILED);
@@ -1532,9 +1551,8 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_close(void *payload) {
   return status == 0 ? BUFFERUTILS_V1_OK : BUFFERUTILS_V1_CLOSE_FAILED;
 }
 
-MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_shutdown(void *payload, int32_t how) {
-  bufferutils_socket_payload *socket = (bufferutils_socket_payload *)payload;
-  if (socket == NULL || socket->closed || socket->listener) return BUFFERUTILS_V1_CLOSED;
+static int32_t v1_shutdown_locked(bufferutils_socket_payload *socket, int32_t how) {
+  if (socket->closed || socket->listener) return BUFFERUTILS_V1_CLOSED;
   if (how < 0 || how > 2) return BUFFERUTILS_V1_INVALID_ARGUMENT;
 #if defined(_WIN32)
   int native_how = how == 0 ? SD_RECEIVE : (how == 1 ? SD_SEND : SD_BOTH);
@@ -1557,9 +1575,17 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_shutdown(void *payload, int32_t how) 
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_timeout(void *payload, int32_t read_ms, int32_t write_ms) {
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_shutdown(void *payload, int32_t how) {
   bufferutils_socket_payload *socket = (bufferutils_socket_payload *)payload;
-  if (socket == NULL || socket->closed || socket->listener) return BUFFERUTILS_V1_CLOSED;
+  if (socket == NULL) return BUFFERUTILS_V1_CLOSED;
+  v1_socket_lock(socket);
+  int32_t result = v1_shutdown_locked(socket, how);
+  v1_socket_unlock(socket);
+  return result;
+}
+
+static int32_t v1_set_timeout_locked(bufferutils_socket_payload *socket, int32_t read_ms, int32_t write_ms) {
+  if (socket->closed || socket->listener) return BUFFERUTILS_V1_CLOSED;
   if (read_ms < 0 || write_ms < 0) return BUFFERUTILS_V1_INVALID_ARGUMENT;
 #if defined(_WIN32)
   DWORD r = (DWORD)read_ms;
@@ -1568,7 +1594,7 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_timeout(void *payload, int32_t read_m
       setsockopt(socket->socket, SOL_SOCKET, SO_SNDTIMEO, (const char *)&w, sizeof(w)) != 0) {
     socket->os_error = WSAGetLastError();
     socket->error = v1_status_from_os_error(socket->os_error, BUFFERUTILS_V1_WRITE_FAILED);
-    return -socket->error;
+    return socket->error;
   }
 #else
   struct timeval r = { read_ms / 1000, (read_ms % 1000) * 1000 };
@@ -1577,10 +1603,19 @@ MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_timeout(void *payload, int32_t read_m
       setsockopt(socket->socket, SOL_SOCKET, SO_SNDTIMEO, &w, sizeof(w)) != 0) {
     socket->os_error = errno;
     socket->error = v1_status_from_os_error(socket->os_error, BUFFERUTILS_V1_WRITE_FAILED);
-    return -socket->error;
+    return socket->error;
   }
 #endif
   return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t bufferutils_tcp_timeout(void *payload, int32_t read_ms, int32_t write_ms) {
+  bufferutils_socket_payload *socket = (bufferutils_socket_payload *)payload;
+  if (socket == NULL) return BUFFERUTILS_V1_CLOSED;
+  v1_socket_lock(socket);
+  int32_t result = v1_set_timeout_locked(socket, read_ms, write_ms);
+  v1_socket_unlock(socket);
+  return result;
 }
 
 static int32_t v1_tcp_get_timeout(void *payload, int option) {
@@ -1599,7 +1634,7 @@ static int32_t v1_tcp_get_timeout(void *payload, int option) {
   );
   int64_t milliseconds = timeout;
 #else
-  struct timeval timeout;
+  struct timeval timeout = {0};
   socklen_t len = (socklen_t)sizeof(timeout);
   int status = getsockopt(socket->socket, SOL_SOCKET, option, &timeout, &len);
   int64_t milliseconds =
@@ -1689,6 +1724,10 @@ static void v1_run_race_operation(bufferutils_race_args *args) {
         bufferutils_tcp_read(args->payload, &byte, 0, 1);
       } else {
         bufferutils_tcp_write(args->payload, &byte, 0, 1);
+        bufferutils_tcp_local_port(args->payload);
+        bufferutils_tcp_peer_port(args->payload);
+        bufferutils_tcp_timeout(args->payload, 100, 100);
+        if (i == 255) bufferutils_tcp_shutdown(args->payload, 1);
       }
     } else if (args->operation == 0) {
       bufferutils_mapped_read_byte(args->payload, 0);

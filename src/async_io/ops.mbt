@@ -2,53 +2,79 @@
 pub async fn[R : AsyncRead, W : AsyncWrite] copy(
   reader : R,
   writer : W,
-  buffer_size? : Int = 8192,
-) -> Int {
+  buffer_size~ : Int32 = 8192,
+) -> Int64 {
   if buffer_size <= 0 {
     raise @syncio.io_error(@syncio.InvalidInput, "async copy")
   }
-  let buffer = FixedArray::make(buffer_size, (0).to_byte())
-  let mut total = 0
-  while true {
-    let count = AsyncRead::read(reader, buffer)
-    if count == 0 {
-      break
+  let first = AsyncRead::try_read_shared(reader, max_len=buffer_size)
+  let total = copy_chunks(reader, writer, buffer_size, first?)
+  AsyncWrite::flush(writer) catch {
+    @syncio.IoError::Io(failure) =>
+      raise @syncio.io_error(
+        failure.kind,
+        failure.operation,
+        progress=total,
+        path=failure.path,
+        context=failure.context,
+        raw_code=failure.raw_code,
+        message=failure.message,
+      )
+    err => raise err
+  }
+  total
+}
+
+///|
+async fn[R : AsyncRead, W : AsyncWrite] copy_chunks(
+  reader : R,
+  writer : W,
+  buffer_size : Int32,
+  first? : @buffer.SharedBytes,
+  on_progress? : (CopyProgress) -> Unit,
+) -> Int64 {
+  let mut total = 0L
+  try {
+    // Only allocate scratch storage when the source cannot hand off ranges.
+    let mut next = first
+    while next is Some(chunk) {
+      if chunk.is_empty() {
+        return total
+      }
+      if chunk.len() > buffer_size {
+        raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
+      }
+      @async.protect_from_cancel(() => write_all_shared(writer, chunk))
+      total += chunk.len().to_int64()
+      check_cancellation()
+      next = AsyncRead::try_read_shared(reader, max_len=buffer_size)
     }
+    let buffer = FixedArray::make(buffer_size, b'\x00')
     let bytes = buffer.unsafe_reinterpret_as_bytes()
-    @async.protect_from_cancel(() => {
-      if count > 2147483647 - total {
-        raise @syncio.io_error(
-          @syncio.Unsupported,
-          "async copy",
-          message="copied byte count exceeds the Int return range",
-          progress=total,
-        )
+    while true {
+      // Keep the ready path in this coroutine. An async helper for each
+      // read and cancellation check adds two continuations per chunk.
+      let count = checked_read_count(
+        AsyncRead::read(reader, buffer, offset=0, max_len=buffer_size),
+        buffer_size,
+      )
+      if count == 0 {
+        break
       }
-      for progress = 0; progress < count; {
-        let written = AsyncWrite::write(
-          writer,
-          bytes,
-          offset=progress,
-          len=count - progress,
-        )
-        if written == 0 {
-          raise @syncio.io_error(
-            @syncio.WriteZero,
-            "async write_all",
-            progress~,
-          )
-        }
-        if written < 0 || written > count - progress {
-          raise @syncio.io_error(
-            @syncio.ContractViolation,
-            "async write_all",
-            progress~,
-          )
-        }
-        continue progress + written
+      @async.protect_from_cancel(() => {
+        AsyncWrite::write_all(writer, bytes, len=count)
+      })
+      total += count.to_int64()
+      if on_progress is Some(report) {
+        report({ bytes_copied: total, })
       }
-      total += count
-    })
+      if @async.is_being_cancelled() {
+        @async.pause()
+      }
+    }
+  } catch {
+    @syncio.IoError::Io(_) as err => raise err.add_progress(total)
+    err => raise err
   }
   total
 }
@@ -58,7 +84,7 @@ pub async fn[R : AsyncRead, W : AsyncWrite] copy(
 pub async fn[A : AsyncRead + AsyncWrite, B : AsyncRead + AsyncWrite] copy_bidirectional(
   left : A,
   right : B,
-) -> (Int, Int) {
+) -> (Int64, Int64) {
   copy_bidirectional_with_sizes(left, right, 8192, 8192)
 }
 
@@ -67,12 +93,13 @@ pub async fn[A : AsyncRead + AsyncWrite, B : AsyncRead + AsyncWrite] copy_bidire
 pub async fn[A : AsyncRead + AsyncWrite, B : AsyncRead + AsyncWrite] copy_bidirectional_with_sizes(
   left : A,
   right : B,
-  left_to_right_size : Int,
-  right_to_left_size : Int,
-) -> (Int, Int) {
+  left_to_right_size : Int32,
+  right_to_left_size : Int32,
+) -> (Int64, Int64) {
   if left_to_right_size <= 0 || right_to_left_size <= 0 {
     raise @syncio.io_error(@syncio.InvalidInput, "async copy bidirectional")
   }
+  let mut counts = (0L, 0L)
   @async.with_task_group(group => {
     let left_to_right = group.spawn(() => {
       let count = copy(left, right, buffer_size=left_to_right_size)
@@ -84,6 +111,7 @@ pub async fn[A : AsyncRead + AsyncWrite, B : AsyncRead + AsyncWrite] copy_bidire
       AsyncWrite::shutdown(left)
       count
     })
-    (left_to_right.wait(), right_to_left.wait())
+    counts = (left_to_right.wait(), right_to_left.wait())
   })
+  counts
 }

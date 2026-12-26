@@ -1,5 +1,5 @@
 ///|
-fn native_error_kind(code : Int) -> @io.IoErrorKind {
+fn native_error_kind(code : Int32) -> @io.IoErrorKind {
   match code {
     12 => @io.Interrupted
     13 => @io.NotFound
@@ -26,9 +26,9 @@ fn native_error_kind(code : Int) -> @io.IoErrorKind {
 fn native_error(
   operation : String,
   path : String,
-  code : Int,
-  progress? : Int = 0,
-  raw_code? : Int = 0,
+  code : Int32,
+  progress~ : Int64 = 0L,
+  raw_code~ : Int32 = 0,
 ) -> @io.IoError {
   @io.io_error(
     native_error_kind(code),
@@ -73,36 +73,36 @@ pub fn NativeOpenOptions::new() -> NativeOpenOptions {
 
 ///|
 pub fn NativeOpenOptions::read() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), read: true }
+  { ..NativeOpenOptions::new(), read: true, }
 }
 
 ///|
 pub fn NativeOpenOptions::write() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), write: true }
+  { ..NativeOpenOptions::new(), write: true, }
 }
 
 ///|
 pub fn NativeOpenOptions::write_truncate() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), write: true, create: true, truncate: true }
+  { ..NativeOpenOptions::new(), write: true, create: true, truncate: true, }
 }
 
 ///|
 pub fn NativeOpenOptions::write_append() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), write: true, append: true, create: true }
+  { ..NativeOpenOptions::new(), write: true, append: true, create: true, }
 }
 
 ///|
 pub fn NativeOpenOptions::read_write() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), read: true, write: true }
+  { ..NativeOpenOptions::new(), read: true, write: true, }
 }
 
 ///|
 pub fn NativeOpenOptions::write_create_new() -> NativeOpenOptions {
-  { ..NativeOpenOptions::new(), write: true, create_new: true }
+  { ..NativeOpenOptions::new(), write: true, create_new: true, }
 }
 
 ///|
-fn NativeOpenOptions::mode(self : NativeOpenOptions) -> Int {
+fn NativeOpenOptions::mode(self : NativeOpenOptions) -> Int32 {
   64 +
   (if self.read { 1 } else { 0 }) +
   (if self.write { 2 } else { 0 }) +
@@ -156,7 +156,7 @@ pub fn NativeFile::open(
       raw_code=native_file_os_error_ffi(handle),
     )
   }
-  { path, handle, readable: options.read, writable: options.write }
+  { path, handle, readable: options.read, writable: options.write, }
 }
 
 ///|
@@ -259,15 +259,7 @@ pub impl @io.Read for NativeFile with fn read_vectored(self, destinations) {
     }
     return 0
   }
-  let count = Int::min(destinations.length(), 64)
-  let buffers = FixedArray::make(count, FixedArray::make(0, (0).to_byte()))
-  let offsets = FixedArray::make(count, 0)
-  let lengths = FixedArray::make(count, 0)
-  for i in 0..<count {
-    buffers[i] = destinations[i].data()
-    offsets[i] = destinations[i].offset()
-    lengths[i] = destinations[i].len()
-  }
+  let (buffers, offsets, lengths, count) = read_vectors(destinations)
   let result = native_file_read_vectored_ffi(
     self.handle,
     buffers,
@@ -332,15 +324,7 @@ pub impl @io.Write for NativeFile with fn write_vectored(self, sources) {
     }
     return 0
   }
-  let count = Int::min(sources.length(), 64)
-  let buffers = FixedArray::make(count, b"")
-  let offsets = FixedArray::make(count, 0)
-  let lengths = FixedArray::make(count, 0)
-  for i in 0..<count {
-    buffers[i] = sources[i].data()
-    offsets[i] = sources[i].offset()
-    lengths[i] = sources[i].len()
-  }
+  let (buffers, offsets, lengths, count) = write_vectors(sources)
   let result = native_file_write_vectored_ffi(
     self.handle,
     buffers,
@@ -398,7 +382,7 @@ pub fn NativeFile::sync_data(self : NativeFile) -> Unit raise @io.IoError {
 }
 
 ///|
-fn native_seek_parts(from : @io.SeekFrom) -> (Int64, Int) {
+fn native_seek_parts(from : @io.SeekFrom) -> (Int64, Int32) {
   match from {
     @io.Start(offset) => (offset, 0)
     @io.Current(offset) => (offset, 1)
@@ -449,7 +433,7 @@ pub impl @io.Close for NativeFile with fn is_closed(self) {
 pub struct MappedBytes {
   path : String
   handle : NativeMappedHandle
-  mut position : Int
+  mut position : Int32
 }
 
 ///|
@@ -464,11 +448,11 @@ pub fn MappedBytes::open(path : String) -> MappedBytes raise @io.IoError {
       raw_code=native_mapped_os_error_ffi(handle),
     )
   }
-  { path, handle, position: 0 }
+  { path, handle, position: 0, }
 }
 
 ///|
-pub fn MappedBytes::len(self : MappedBytes) -> Int {
+pub fn MappedBytes::len(self : MappedBytes) -> Int32 {
   let length = native_mapped_len_ffi(self.handle)
   if length < 0 {
     0
@@ -478,15 +462,15 @@ pub fn MappedBytes::len(self : MappedBytes) -> Int {
 }
 
 ///|
-pub fn MappedBytes::remaining(self : MappedBytes) -> Int {
-  self.len() - self.position
+pub fn MappedBytes::remaining(self : MappedBytes) -> Int32 {
+  Int32::max(0, self.len() - self.position)
 }
 
 ///|
 pub fn MappedBytes::slice(
   self : MappedBytes,
-  start : Int,
-  length : Int,
+  start : Int32,
+  length : Int32,
 ) -> MappedBytes raise @io.IoError {
   if @io.Close::is_closed(self) {
     raise native_error("mmap slice", self.path, 8)
@@ -498,13 +482,13 @@ pub fn MappedBytes::slice(
   if native_mapped_len_ffi(handle) < 0 {
     raise native_error("mmap slice", self.path, 7)
   }
-  { path: self.path, handle, position: 0 }
+  { path: self.path, handle, position: 0, }
 }
 
 ///|
 pub fn MappedBytes::read_byte_at(
   self : MappedBytes,
-  index : Int,
+  index : Int32,
 ) -> Byte raise @io.IoError {
   let value = native_mapped_read_byte_ffi(self.handle, index)
   if value < 0 {
@@ -516,8 +500,8 @@ pub fn MappedBytes::read_byte_at(
 ///|
 pub fn MappedBytes::copy_range(
   self : MappedBytes,
-  start : Int,
-  length : Int,
+  start : Int32,
+  length : Int32,
 ) -> Bytes raise @io.IoError {
   if @io.Close::is_closed(self) {
     raise native_error("mmap copy", self.path, 8)
@@ -525,18 +509,51 @@ pub fn MappedBytes::copy_range(
   if start < 0 || length < 0 || start > self.len() - length {
     raise @io.io_error(@io.InvalidInput, "mmap copy", path=self.path)
   }
-  native_mapped_copy_ffi(self.handle, start, length)
+  let bytes = FixedArray::make(length, b'\x00')
+  let count = native_mapped_read_into_ffi(self.handle, start, bytes, 0, length)
+  if count < 0 {
+    raise native_error("mmap copy", self.path, -count)
+  }
+  bytes.unsafe_reinterpret_as_bytes()
+}
+
+///|
+/// Write directly from a stable mapping into a different file, without
+/// advancing the mapping cursor. Retry a short write at the returned offset.
+pub fn NativeFile::write_mapped(
+  self : NativeFile,
+  source : MappedBytes,
+  offset~ : Int32 = 0,
+  len~ : Int32 = source.len() - offset,
+) -> Int32 raise @io.IoError {
+  if !self.writable {
+    raise @io.io_error(@io.InvalidInput, "write_mapped", path=self.path)
+  }
+  let n = native_file_write_mapped_ffi(self.handle, source.handle, offset, len)
+  if n < 0 {
+    raise native_error(
+      "write_mapped",
+      self.path,
+      -n,
+      raw_code=native_file_os_error_ffi(self.handle),
+    )
+  }
+  n
 }
 
 ///|
 pub fn MappedBytes::find_byte(
   self : MappedBytes,
   byte : Byte,
-) -> Int raise @io.IoError {
+) -> Int32 raise @io.IoError {
   if @io.Close::is_closed(self) {
     raise native_error("mmap find", self.path, 8)
   }
-  native_mapped_find_ffi(self.handle, byte.to_int())
+  let index = native_mapped_find_ffi(self.handle, byte.to_int())
+  if index < -1 {
+    raise native_error("mmap find", self.path, -index)
+  }
+  index
 }
 
 ///|
@@ -544,13 +561,15 @@ pub impl @io.Read for MappedBytes with fn read(self, dst, offset, length) {
   if offset < 0 || length < 0 || offset > dst.length() - length {
     raise @io.io_error(@io.InvalidInput, "mmap read", path=self.path)
   }
-  let count = Int::min(length, self.remaining())
-  if count == 0 {
-    return 0
-  }
-  let bytes = native_mapped_copy_ffi(self.handle, self.position, count)
-  for i in 0..<count {
-    dst[offset + i] = bytes[i]
+  let count = native_mapped_read_into_ffi(
+    self.handle,
+    self.position,
+    dst,
+    offset,
+    length,
+  )
+  if count < 0 {
+    raise native_error("mmap read", self.path, -count)
   }
   self.position += count
   count
@@ -558,6 +577,9 @@ pub impl @io.Read for MappedBytes with fn read(self, dst, offset, length) {
 
 ///|
 pub impl @io.Seek for MappedBytes with fn seek(self, from) {
+  if @io.Close::is_closed(self) {
+    raise native_error("mmap seek", self.path, 8)
+  }
   let target = match from {
     @io.Start(offset) => offset
     @io.Current(offset) => self.position.to_int64() + offset
@@ -577,6 +599,9 @@ pub impl @io.Seek for MappedBytes with fn seek(self, from) {
 
 ///|
 pub impl @io.Seek for MappedBytes with fn stream_position(self) {
+  if @io.Close::is_closed(self) {
+    raise native_error("mmap position", self.path, 8)
+  }
   self.position.to_int64()
 }
 

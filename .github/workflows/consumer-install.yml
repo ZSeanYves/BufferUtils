@@ -21,7 +21,7 @@ jobs:
         os: [ubuntu-24.04, macos-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install latest MoonBit (Linux)
         if: runner.os == 'Linux'
@@ -59,6 +59,8 @@ jobs:
 
       - name: Install and run clean consumer
         shell: bash
+        env:
+          BUFFERUTILS_VERSION: ${{ inputs.version }}
         run: |
           chmod +x scripts/verify_consumer_install
-          scripts/verify_consumer_install "${{ inputs.version }}"
+          scripts/verify_consumer_install "$BUFFERUTILS_VERSION"

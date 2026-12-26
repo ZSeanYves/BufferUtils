@@ -1,4 +1,5 @@
 ///|
+#warnings("-result_error_return")
 fn[T, E : Error] capture_wb_result(f : () -> T raise E) -> Result[T, E] {
   try f() |> Ok catch {
     error => Err(error)

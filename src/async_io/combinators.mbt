@@ -6,7 +6,7 @@ pub struct AsyncLines[R] {
 
 ///|
 pub fn[R] AsyncBufReader::lines(self : AsyncBufReader[R]) -> AsyncLines[R] {
-  { reader: self }
+  { reader: self, }
 }
 
 ///|
@@ -46,7 +46,7 @@ pub fn[R] AsyncBufReader::split(
   self : AsyncBufReader[R],
   delimiter : Byte,
 ) -> AsyncSplit[R] {
-  { reader: self, delimiter }
+  { reader: self, delimiter, }
 }
 
 ///|
@@ -77,24 +77,30 @@ pub struct AsyncChain[A, B] {
 
 ///|
 pub fn[A, B] AsyncChain::new(first : A, second : B) -> AsyncChain[A, B] {
-  { first, second, first_done: false }
+  { first, second, first_done: false, }
 }
 
 ///|
 pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
+  if offset < 0 || max_len < 0 || offset > destination.length() - max_len {
+    raise @syncio.io_error(@syncio.InvalidInput, "AsyncChain::read")
+  }
+  if max_len == 0 {
+    return 0
+  }
   if !self.first_done {
-    let count = AsyncRead::read(self.first, destination, offset~, max_len~)
+    let count = read_checked(self.first, destination, offset, max_len)
     if count != 0 {
       return count
     }
     self.first_done = true
   }
-  AsyncRead::read(self.second, destination, offset~, max_len~)
+  read_checked(self.second, destination, offset, max_len)
 }
 
 ///|
@@ -112,7 +118,7 @@ pub fn[R] AsyncTake::new(
   if limit < 0L {
     raise @syncio.io_error(@syncio.InvalidInput, "AsyncTake::new")
   }
-  { inner, remaining: limit }
+  { inner, remaining: limit, }
 }
 
 ///|
@@ -124,8 +130,8 @@ pub fn[R] AsyncTake::remaining(self : AsyncTake[R]) -> Int64 {
 pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   if offset < 0 || max_len < 0 || offset > destination.length() - max_len {
     raise @syncio.io_error(@syncio.InvalidInput, "AsyncTake::read")
@@ -138,10 +144,7 @@ pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn read(
   } else {
     max_len
   }
-  let count = AsyncRead::read(self.inner, destination, offset~, max_len=limited)
-  if count < 0 || count > limited {
-    raise @syncio.io_error(@syncio.ContractViolation, "AsyncTake::read")
-  }
+  let count = read_checked(self.inner, destination, offset, limited)
   self.remaining -= count.to_int64()
   count
 }
@@ -157,7 +160,7 @@ pub struct AsyncBufStream[R, W] {
 pub fn[R, W] AsyncBufStream::new(
   reader : R,
   writer : W,
-  capacity? : Int = 8192,
+  capacity~ : Int32 = 8192,
 ) -> AsyncBufStream[R, W] raise @syncio.IoError {
   {
     reader: AsyncBufReader::new(reader, capacity~),
@@ -176,8 +179,8 @@ pub fn[R, W] AsyncBufStream::into_parts(
 pub impl[R : AsyncRead, W] AsyncRead for AsyncBufStream[R, W] with fn read(
   self,
   destination,
-  offset? = 0,
-  max_len? = destination.length() - offset,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
 ) {
   AsyncRead::read(self.reader, destination, offset~, max_len~)
 }

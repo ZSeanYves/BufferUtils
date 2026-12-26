@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "ZSeanYves/bufferutils/native"
 
 import {
@@ -14,15 +14,15 @@ import {
 pub struct MappedBytes {
   path : String
   handle : NativeMappedHandle
-  mut position : Int
+  mut position : Int32
 }
-pub fn MappedBytes::copy_range(Self, Int, Int) -> Bytes raise @io.IoError
-pub fn MappedBytes::find_byte(Self, Byte) -> Int raise @io.IoError
-pub fn MappedBytes::len(Self) -> Int
+pub fn MappedBytes::copy_range(Self, Int32, Int32) -> Bytes raise @io.IoError
+pub fn MappedBytes::find_byte(Self, Byte) -> Int32 raise @io.IoError
+pub fn MappedBytes::len(Self) -> Int32
 pub fn MappedBytes::open(String) -> Self raise @io.IoError
-pub fn MappedBytes::read_byte_at(Self, Int) -> Byte raise @io.IoError
-pub fn MappedBytes::remaining(Self) -> Int
-pub fn MappedBytes::slice(Self, Int, Int) -> Self raise @io.IoError
+pub fn MappedBytes::read_byte_at(Self, Int32) -> Byte raise @io.IoError
+pub fn MappedBytes::remaining(Self) -> Int32
+pub fn MappedBytes::slice(Self, Int32, Int32) -> Self raise @io.IoError
 pub impl @io.Close for MappedBytes
 pub impl @io.Read for MappedBytes
 pub impl @io.Seek for MappedBytes
@@ -40,6 +40,7 @@ pub fn NativeFile::open_read(String) -> Self raise @io.IoError
 pub fn NativeFile::path(Self) -> String
 pub fn NativeFile::sync_all(Self) -> Unit raise @io.IoError
 pub fn NativeFile::sync_data(Self) -> Unit raise @io.IoError
+pub fn NativeFile::write_mapped(Self, MappedBytes, offset? : Int32, len? : Int32) -> Int32 raise @io.IoError
 pub impl @io.Close for NativeFile
 pub impl @io.Read for NativeFile
 pub impl @io.Seek for NativeFile
@@ -72,41 +73,44 @@ pub struct NativeTcpListener {
   handle : NativeSocketHandle
 }
 pub fn NativeTcpListener::accept(Self) -> NativeTcpStream raise @io.IoError
-pub fn NativeTcpListener::bind(String, Int) -> Self raise @io.IoError
+pub fn NativeTcpListener::bind(String, Int32) -> Self raise @io.IoError
 pub fn NativeTcpListener::local_addr(Self) -> SocketAddress raise @io.IoError
-pub fn NativeTcpListener::local_port(Self) -> Int raise @io.IoError
+pub fn NativeTcpListener::local_port(Self) -> Int32 raise @io.IoError
 pub impl @io.Close for NativeTcpListener
 
 pub struct NativeTcpStream {
   host : String
-  port : Int
+  port : Int32
   handle : NativeSocketHandle
 }
-pub fn NativeTcpStream::connect(String, Int) -> Self raise @io.IoError
+pub fn NativeTcpStream::connect(String, Int32) -> Self raise @io.IoError
 pub fn NativeTcpStream::local_addr(Self) -> SocketAddress raise @io.IoError
-pub fn NativeTcpStream::local_port(Self) -> Int raise @io.IoError
+pub fn NativeTcpStream::local_port(Self) -> Int32 raise @io.IoError
 pub fn NativeTcpStream::peer_addr(Self) -> SocketAddress raise @io.IoError
-pub fn NativeTcpStream::peer_port(Self) -> Int raise @io.IoError
-pub fn NativeTcpStream::read_timeout_ms(Self) -> Int? raise @io.IoError
-pub fn NativeTcpStream::set_timeouts(Self, Int, Int) -> Unit raise @io.IoError
+pub fn NativeTcpStream::peer_port(Self) -> Int32 raise @io.IoError
+pub fn NativeTcpStream::read_timeout_ms(Self) -> Int32? raise @io.IoError
+pub fn NativeTcpStream::set_timeouts(Self, Int32, Int32) -> Unit raise @io.IoError
 pub fn NativeTcpStream::shutdown_both(Self) -> Unit raise @io.IoError
 pub fn NativeTcpStream::shutdown_read(Self) -> Unit raise @io.IoError
 pub fn NativeTcpStream::shutdown_write(Self) -> Unit raise @io.IoError
-pub fn NativeTcpStream::write_timeout_ms(Self) -> Int? raise @io.IoError
+pub fn NativeTcpStream::write_mapped(Self, MappedBytes, offset? : Int32, len? : Int32) -> Int32 raise @io.IoError
+pub fn NativeTcpStream::write_timeout_ms(Self) -> Int32? raise @io.IoError
 pub impl @io.Close for NativeTcpStream
 pub impl @io.Read for NativeTcpStream
 pub impl @io.Write for NativeTcpStream
 
+#derive(Eq, @debug.Debug)
 pub(all) struct SocketAddress {
   family : SocketAddressFamily
   host : String
-  port : Int
-} derive(Eq, @debug.Debug)
+  port : Int32
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) enum SocketAddressFamily {
   Ipv4
   Ipv6
-} derive(Eq, @debug.Debug)
+}
 
 // Type aliases
 

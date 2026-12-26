@@ -4,15 +4,19 @@ BufferUtils 是面向 MoonBit 的 pre-1.0 共享不可变字节范围、COW 可�
 可组合同步/异步流式 I/O 基础库。0.40 有意直接破坏 0.37 源码 API，不提供弃用
 兼容层。
 
-当前源码版本为 `0.40.0-rc.2`。本仓库不会自动执行发布、打 tag 或创建
+当前源码版本为 `0.40.0-rc.3`。本仓库不会自动执行发布、打 tag 或创建
 GitHub Release。
+
+本候选版使用 `moonbitlang/core/async`，流式复制进度改为 `Int64`。
+升级前请核对[迁移指南](docs/MIGRATION.md)和 [rc.3 审计](docs/RC3.md)。
+Mooncakes 上的 0.37.0 不包含本轮修复。
 
 ## 包职责
 
 | 包 | 对外职责 | 目标 |
 | --- | --- | --- |
-| `buffer` | `SharedBytes`、`BytesMut`、`Buf`/`BufMut` 和范围操作 | 全目标 |
-| `io` | 可失败的同步 I/O trait、缓冲、seek 和 adapter | 全目标 |
+| `buffer` | `SharedBytes`、`BytesMut`、`Buf`/`BufMut` 和范围操作 | native、JS、Wasm、Wasm GC |
+| `io` | 可失败的同步 I/O trait、缓冲、seek 和 adapter | native、JS、Wasm、Wasm GC |
 | `async_io` | 支持取消的异步 trait、缓冲、duplex 和 copy | native |
 | `native` | 阻塞文件、TCP、mmap 和结构化 socket 地址 | native |
 
@@ -69,7 +73,14 @@ let bytes = @async_io.read_to_shared_bytes(reader)
 @async_io.write_all_shared(writer, bytes)
 ```
 
-`read_to_end` 仍是显式物化为异步 Core `Bytes` 的路径。
+在 native 上，`SharedBytes::from_bytes(view)` 直接保留不可变 Core 字节。
+异步内存读取器、双工队列和新建的内存写入器可通过 `copy` 和
+`to_shared_bytes()` 传递同一存储的连续范围，全程无需复制载荷。
+小切片也会延长整块存储的寿命。需要 Core `Bytes` 时可用 `read_to_end`，
+处理大文件时建议使用流式 `copy` 或 `copy_file`。
+
+阻塞文件和 TCP 流可通过 `write_mapped` 直接写出映射范围，省去中间数组，
+调用方需处理短写。常规文件和网络复制仍使用有界缓冲区。详见[复制边界](docs/ARCHITECTURE.md)。
 
 ## API 约定
 

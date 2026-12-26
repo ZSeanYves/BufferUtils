@@ -22,9 +22,9 @@ fn read_example_file(path : String) -> Bytes raise @io.IoError {
 
 ///|
 test "shared buffer and text examples execute" {
-  let shared = shared_buffer_example()
+  let shared = @examples.shared_buffer_example()
   assert_eq(shared.len(), 11)
-  assert_eq(parse_lines_example(b"one\ntwo\n"), ["one", "two"])
+  assert_eq(@examples.parse_lines_example(b"one\ntwo\n"), ["one", "two"])
 }
 
 ///|
@@ -33,7 +33,7 @@ test "sync file copy example executes" {
   let source = examples_test_dir + "/source.bin"
   let destination = examples_test_dir + "/destination.bin"
   @fs.write_bytes_to_file(source, b"bufferutils")
-  sync_copy_example(source, destination)
+  @examples.sync_copy_example(source, destination)
   assert_eq(read_example_file(destination), b"bufferutils")
 }
 
@@ -45,7 +45,7 @@ test "TCP shutdown example executes" {
     listener.local_port(),
   )
   let server = listener.accept()
-  tcp_shutdown_example(client)
+  @examples.tcp_shutdown_example(client)
   @io.Close::close(client)
   @io.Close::close(server)
   @io.Close::close(listener)
@@ -57,9 +57,9 @@ async test "async file copy example executes" {
   let source = examples_test_dir + "/async-source.bin"
   let destination = examples_test_dir + "/async-destination.bin"
   @fs.write_bytes_to_file(source, b"async bufferutils")
-  assert_eq(async_copy_example(source, destination), 17)
+  assert_eq(@examples.async_copy_example(source, destination), 17)
   let file = @afs.open(destination, mode=@afs.ReadOnly)
-  let bytes = file.read_all().binary()
+  let bytes = file.read_all()
   file.close()
   assert_eq(bytes, b"async bufferutils")
 }

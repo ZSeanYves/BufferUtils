@@ -7,7 +7,7 @@ pub struct BufChain[A, B] {
 
 ///|
 pub fn[A, B] BufChain::new(first : A, second : B) -> BufChain[A, B] {
-  { first, second }
+  { first, second, }
 }
 
 ///|
@@ -41,7 +41,7 @@ pub impl[A : Buf, B : Buf] Buf for BufChain[A, B] with fn advance(self, count) {
     raise BufferError::Underflow(count, Buf::remaining(self))
   }
   let first = Buf::remaining(self.first)
-  let from_first = Int::min(count, first)
+  let from_first = Int32::min(count, first)
   Buf::advance(self.first, from_first)
   Buf::advance(self.second, count - from_first)
 }
@@ -60,15 +60,18 @@ pub impl[A : Buf, B : Buf] Buf for BufChain[A, B] with fn copy_to(self, dst) {
 /// Limit a buffer cursor to at most `limit` bytes.
 pub struct BufTake[B] {
   inner : B
-  mut limit : Int
+  mut limit : Int32
 }
 
 ///|
-pub fn[B] BufTake::new(inner : B, limit : Int) -> BufTake[B] raise BufferError {
+pub fn[B] BufTake::new(
+  inner : B,
+  limit : Int32,
+) -> BufTake[B] raise BufferError {
   if limit < 0 {
     raise BufferError::InvalidRange("buffer limit must be non-negative")
   }
-  { inner, limit }
+  { inner, limit, }
 }
 
 ///|
@@ -77,8 +80,8 @@ pub fn[B] BufTake::into_inner(self : BufTake[B]) -> B {
 }
 
 ///|
-pub fn[B : Buf] BufTake::limit(self : BufTake[B]) -> Int {
-  Int::min(self.limit, Buf::remaining(self.inner))
+pub fn[B : Buf] BufTake::limit(self : BufTake[B]) -> Int32 {
+  Int32::min(self.limit, Buf::remaining(self.inner))
 }
 
 ///|
@@ -92,7 +95,7 @@ pub impl[B : Buf] Buf for BufTake[B] with fn chunk(self) {
   {
     storage: chunk.storage,
     start: chunk.start,
-    end: chunk.start + Int::min(chunk.len(), self.limit()),
+    end: chunk.start + Int32::min(chunk.len(), self.limit()),
   }
 }
 
@@ -107,7 +110,7 @@ pub impl[B : Buf] Buf for BufTake[B] with fn advance(self, count) {
 
 ///|
 pub impl[B : Buf] Buf for BufTake[B] with fn copy_to(self, dst) {
-  let count = Int::min(dst.length(), self.limit())
+  let count = Int32::min(dst.length(), self.limit())
   let progress = Buf::copy_to(self.inner, dst.mut_view(end=count))
   self.limit -= progress
   progress

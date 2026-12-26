@@ -45,7 +45,7 @@ pub struct Split[R] {
 
 ///|
 fn[R] Split::new(reader : BufReader[R], delimiter : Byte) -> Split[R] {
-  { reader, delimiter }
+  { reader, delimiter, }
 }
 
 ///|

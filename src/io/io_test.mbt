@@ -1,4 +1,5 @@
 ///|
+#warnings("-result_error_return")
 fn[T, E : Error] capture_io_result(f : () -> T raise E) -> Result[T, E] {
   try f() |> Ok catch {
     error => Err(error)
@@ -8,21 +9,24 @@ fn[T, E : Error] capture_io_result(f : () -> T raise E) -> Result[T, E] {
 ///|
 struct ProbeReader {
   data : Bytes
-  max_chunk : Int
-  mut position : Int
-  mut calls : Int
+  max_chunk : Int32
+  mut position : Int32
+  mut calls : Int32
 }
 
 ///|
-fn ProbeReader::new(data : Bytes, max_chunk? : Int = 2147483647) -> ProbeReader {
-  { data, max_chunk, position: 0, calls: 0 }
+fn ProbeReader::new(
+  data : Bytes,
+  max_chunk~ : Int32 = 2147483647,
+) -> ProbeReader {
+  { data, max_chunk, position: 0, calls: 0, }
 }
 
 ///|
 impl Read for ProbeReader with fn read(self, dst, offset, length) {
   self.calls += 1
-  let count = Int::min(
-    Int::min(length, self.data.length() - self.position),
+  let count = Int32::min(
+    Int32::min(length, self.data.length() - self.position),
     self.max_chunk,
   )
   for i in 0..<count {
@@ -35,20 +39,20 @@ impl Read for ProbeReader with fn read(self, dst, offset, length) {
 ///|
 struct ProbeWriter {
   data : Array[Byte]
-  max_chunk : Int
-  mut calls : Int
-  mut flushes : Int
+  max_chunk : Int32
+  mut calls : Int32
+  mut flushes : Int32
 }
 
 ///|
-fn ProbeWriter::new(max_chunk? : Int = 2147483647) -> ProbeWriter {
-  { data: [], max_chunk, calls: 0, flushes: 0 }
+fn ProbeWriter::new(max_chunk~ : Int32 = 2147483647) -> ProbeWriter {
+  { data: [], max_chunk, calls: 0, flushes: 0, }
 }
 
 ///|
 impl Write for ProbeWriter with fn write(self, src, offset, length) {
   self.calls += 1
-  let count = Int::min(length, self.max_chunk)
+  let count = Int32::min(length, self.max_chunk)
   for i in 0..<count {
     self.data.push(src[offset + i])
   }
@@ -63,20 +67,20 @@ impl Write for ProbeWriter with fn flush(self) {
 ///|
 struct FailingWriter {
   data : Array[Byte]
-  mut remaining_before_error : Int
+  mut remaining_before_error : Int32
 }
 
 ///|
 impl Write for FailingWriter with fn write(self, src, offset, length) {
   if self.remaining_before_error == 0 {
-    raise io_error(
+    raise @io.io_error(
       Backend,
       "write",
       context="injected",
       message="injected failure",
     )
   }
-  let count = Int::min(length, self.remaining_before_error)
+  let count = Int32::min(length, self.remaining_before_error)
   for i in 0..<count {
     self.data.push(src[offset + i])
   }
@@ -98,7 +102,7 @@ struct ProgressErrorWriter {
 ///|
 struct InterruptOnceReader {
   data : Bytes
-  mut position : Int
+  mut position : Int32
   mut interrupted : Bool
 }
 
@@ -106,9 +110,9 @@ struct InterruptOnceReader {
 impl Read for InterruptOnceReader with fn read(self, dst, offset, length) {
   if !self.interrupted {
     self.interrupted = true
-    raise io_error(Interrupted, "read", message="injected interrupt")
+    raise @io.io_error(Interrupted, "read", message="injected interrupt")
   }
-  let count = Int::min(length, self.data.length() - self.position)
+  let count = Int32::min(length, self.data.length() - self.position)
   for i in 0..<count {
     dst[offset + i] = self.data[self.position + i]
   }
@@ -126,7 +130,7 @@ struct InterruptOnceWriter {
 impl Write for InterruptOnceWriter with fn write(self, src, offset, length) {
   if !self.interrupted {
     self.interrupted = true
-    raise io_error(Interrupted, "write", message="injected interrupt")
+    raise @io.io_error(Interrupted, "write", message="injected interrupt")
   }
   for i in 0..<length {
     self.data.push(src[offset + i])
@@ -144,7 +148,7 @@ impl Write for ProgressErrorWriter with fn write(self, src, offset, length) {
   if !self.failed && length > 0 {
     self.data.push(src[offset])
     self.failed = true
-    raise io_error(
+    raise @io.io_error(
       Backend,
       "write",
       context="injected-progress",
@@ -212,7 +216,7 @@ enum ProbeFailure {
 ///|
 struct ProbeFailureReader {
   data : Bytes
-  mut position : Int
+  mut position : Int32
   failure : ProbeFailure
   mut raised : Bool
 }
@@ -220,7 +224,7 @@ struct ProbeFailureReader {
 ///|
 impl Read for ProbeFailureReader with fn read(self, dst, offset, length) {
   if self.position < self.data.length() {
-    let count = Int::min(length, self.data.length() - self.position)
+    let count = Int32::min(length, self.data.length() - self.position)
     for i in 0..<count {
       dst[offset + i] = self.data[self.position + i]
     }
@@ -230,9 +234,9 @@ impl Read for ProbeFailureReader with fn read(self, dst, offset, length) {
   if !self.raised {
     self.raised = true
     match self.failure {
-      ProbeInterrupt => raise io_error(Interrupted, "probe")
-      ProbeProgress => raise io_error(Interrupted, "probe", progress=1)
-      ProbeError => raise io_error(Backend, "probe")
+      ProbeInterrupt => raise @io.io_error(Interrupted, "probe")
+      ProbeProgress => raise @io.io_error(Interrupted, "probe", progress=1)
+      ProbeError => raise @io.io_error(Backend, "probe")
     }
   }
   0
@@ -245,7 +249,7 @@ impl Read for InterruptedWithProgressReader with fn read(
   _offset,
   _length,
 ) {
-  raise io_error(Interrupted, "read", progress=1)
+  raise @io.io_error(Interrupted, "read", progress=1)
 }
 
 ///|
@@ -260,7 +264,7 @@ impl Write for InterruptedWithProgressWriter with fn write(
   _offset,
   _length,
 ) {
-  raise io_error(Interrupted, "write", progress=1)
+  raise @io.io_error(Interrupted, "write", progress=1)
 }
 
 ///|
@@ -270,26 +274,26 @@ impl Write for InterruptedWithProgressWriter with fn flush(_self) {
 
 ///|
 impl Read for ErrorRead with fn read(_self, _dst, _offset, _length) {
-  raise io_error(Backend, "read", message="injected read error")
+  raise @io.io_error(Backend, "read", message="injected read error")
 }
 
 ///|
 test "Read::read_exact handles ordinary short reads" {
   let reader = ProbeReader::new(b"abcdef", max_chunk=2)
   let dst = Array::make(6, (0).to_byte())
-  Read::read_exact(reader, dst.mut_view())
+  @io.Read::read_exact(reader, dst.mut_view())
   inspect(Bytes::from_array(dst[:]), content="b\"abcdef\"")
   assert_eq(reader.calls, 3)
 }
 
 ///|
 test "Read::read_fixed default path preserves offsets and validates ranges" {
-  let reader = MemoryReader::new(b"abc")
+  let reader = @io.MemoryReader::new(b"abc")
   let destination = FixedArray::make(5, b'-')
-  assert_eq(Read::read_fixed(reader, destination, 1, 3), 3)
+  assert_eq(@io.Read::read_fixed(reader, destination, 1, 3), 3)
   assert_eq(destination.unsafe_reinterpret_as_bytes(), b"-abc-")
   let invalid = capture_io_result(() => {
-    Read::read_fixed(reader, destination, -1, 1)
+    @io.Read::read_fixed(reader, destination, -1, 1)
   })
   match invalid {
     Err(error) => assert_eq(error.kind(), InvalidInput)
@@ -299,9 +303,11 @@ test "Read::read_fixed default path preserves offsets and validates ranges" {
 
 ///|
 test "Read::read_exact reports partial progress at EOF" {
-  let reader = MemoryReader::new(b"abc", max_chunk=2)
+  let reader = @io.MemoryReader::new(b"abc", max_chunk=2)
   let dst = Array::make(5, (0).to_byte())
-  let result = capture_io_result(() => Read::read_exact(reader, dst.mut_view()))
+  let result = capture_io_result(() => {
+    @io.Read::read_exact(reader, dst.mut_view())
+  })
   match result {
     Err(error) => {
       assert_eq(error.kind(), UnexpectedEof)
@@ -314,7 +320,7 @@ test "Read::read_exact reports partial progress at EOF" {
 ///|
 test "Write::write_all handles ordinary short writes" {
   let writer = ProbeWriter::new(max_chunk=2)
-  Write::write_all(writer, [b'a', b'b', b'c', b'd', b'e'][:])
+  @io.Write::write_all(writer, [b'a', b'b', b'c', b'd', b'e'][:])
   inspect(Bytes::from_array(writer.data[:]), content="b\"abcde\"")
   assert_eq(writer.calls, 3)
 }
@@ -327,48 +333,48 @@ test "exact read and write retry interrupted operations" {
     interrupted: false,
   }
   let destination = Array::make(5, (0).to_byte())
-  Read::read_exact(reader, destination.mut_view())
+  @io.Read::read_exact(reader, destination.mut_view())
   inspect(Bytes::from_array(destination[:]), content="b\"retry\"")
-  let writer : InterruptOnceWriter = { data: [], interrupted: false }
-  Write::write_all(writer, destination[:])
+  let writer : InterruptOnceWriter = { data: [], interrupted: false, }
+  @io.Write::write_all(writer, destination[:])
   inspect(Bytes::from_array(writer.data[:]), content="b\"retry\"")
 }
 
 ///|
 test "vectored helpers preserve ordering across short backends" {
-  let reader = MemoryReader::new(b"abcdef", max_chunk=2)
+  let reader = @io.MemoryReader::new(b"abcdef", max_chunk=2)
   let first = Array::make(2, (0).to_byte())
   let second = Array::make(4, (0).to_byte())
   let destinations = [first.mut_view(), second.mut_view()]
-  read_exact_vectored(reader, destinations[:])
+  @io.read_exact_vectored(reader, destinations[:])
   assert_eq(first, [b'a', b'b'])
   assert_eq(second, [b'c', b'd', b'e', b'f'])
 
-  let writer = MemoryWriter::new(max_chunk=1)
+  let writer = @io.MemoryWriter::new(max_chunk=1)
   let sources = [[b'a', b'b'][:], [b'c', b'd', b'e', b'f'][:]]
-  write_all_vectored(writer, sources[:])
+  @io.write_all_vectored(writer, sources[:])
   inspect(writer.to_bytes(), content="b\"abcdef\"")
 }
 
 ///|
 test "BufReader fill_buf and consume support allocation-free parsing" {
-  let source = MemoryReader::new(b"alpha,beta", max_chunk=3)
-  let reader = BufReader::new(source, capacity=4)
+  let source = @io.MemoryReader::new(b"alpha,beta", max_chunk=3)
+  let reader = @io.BufReader::new(source, capacity=4)
   assert_eq(reader.capacity(), 4)
-  assert_eq(BufRead::fill_buf(reader).to_owned(), [b'a', b'l', b'p'])
-  BufRead::consume(reader, 2)
-  assert_eq(BufRead::fill_buf(reader).to_owned(), [b'p'])
+  assert_eq(@io.BufRead::fill_buf(reader).to_owned(), [b'a', b'l', b'p'])
+  @io.BufRead::consume(reader, 2)
+  assert_eq(@io.BufRead::fill_buf(reader).to_owned(), [b'p'])
   let output : Array[Byte] = []
-  ignore(BufRead::read_until(reader, b',', output))
+  ignore(@io.BufRead::read_until(reader, b',', output))
   inspect(Bytes::from_array(output[:]), content="b\"pha,\"")
 }
 
 ///|
 test "BufReader bypasses an empty internal buffer for large reads" {
   let source = ProbeReader::new(b"abcdefgh")
-  let reader = BufReader::new(source, capacity=4)
+  let reader = @io.BufReader::new(source, capacity=4)
   let dst = Array::make(8, (0).to_byte())
-  assert_eq(Read::read_array(reader, dst.mut_view()), 8)
+  assert_eq(@io.Read::read_array(reader, dst.mut_view()), 8)
   assert_eq(source.calls, 1)
   inspect(Bytes::from_array(dst[:]), content="b\"abcdefgh\"")
 }
@@ -376,22 +382,22 @@ test "BufReader bypasses an empty internal buffer for large reads" {
 ///|
 test "BufWriter coalesces small writes and bypasses large writes" {
   let sink = ProbeWriter::new()
-  let writer = BufWriter::new(sink, capacity=4)
-  assert_eq(Write::write_array(writer, [b'a', b'b'][:]), 2)
+  let writer = @io.BufWriter::new(sink, capacity=4)
+  assert_eq(@io.Write::write_array(writer, [b'a', b'b'][:]), 2)
   assert_eq(writer.buffered_len(), 2)
-  Write::flush(writer)
+  @io.Write::flush(writer)
   assert_eq(sink.calls, 1)
-  assert_eq(Write::write_array(writer, [b'c', b'd', b'e', b'f'][:]), 4)
+  assert_eq(@io.Write::write_array(writer, [b'c', b'd', b'e', b'f'][:]), 4)
   assert_eq(sink.calls, 2)
   inspect(Bytes::from_array(sink.data[:]), content="b\"abcdef\"")
 }
 
 ///|
 test "BufWriter preserves unwritten tail after a later short-write error" {
-  let sink : FailingWriter = { data: [], remaining_before_error: 1 }
-  let writer = BufWriter::new(sink, capacity=4)
-  ignore(Write::write_array(writer, [b'a', b'b', b'c'][:]))
-  let result = capture_io_result(() => Write::flush(writer))
+  let sink : FailingWriter = { data: [], remaining_before_error: 1, }
+  let writer = @io.BufWriter::new(sink, capacity=4)
+  ignore(@io.Write::write_array(writer, [b'a', b'b', b'c'][:]))
+  let result = capture_io_result(() => @io.Write::flush(writer))
   match result {
     Err(error) => assert_eq(error.progress(), 1)
     Ok(_) => fail("expected injected write failure")
@@ -403,9 +409,9 @@ test "BufWriter preserves unwritten tail after a later short-write error" {
 
 ///|
 test "BufWriter finish returns a recoverable structured failure" {
-  let sink : FailingWriter = { data: [], remaining_before_error: 0 }
-  let writer = BufWriter::new(sink, capacity=4)
-  ignore(Write::write_array(writer, [b'x'][:]))
+  let sink : FailingWriter = { data: [], remaining_before_error: 0, }
+  let writer = @io.BufWriter::new(sink, capacity=4)
+  ignore(@io.Write::write_array(writer, [b'x'][:]))
   let result = writer.finish()
   match result {
     Err(failure) => {
@@ -419,10 +425,10 @@ test "BufWriter finish returns a recoverable structured failure" {
 
 ///|
 test "BufWriter rejects backend progress attached to an error" {
-  let sink : ProgressErrorWriter = { data: [], failed: false }
-  let writer = BufWriter::new(sink, capacity=4)
-  ignore(Write::write_array(writer, [b'a', b'b', b'c'][:]))
-  let result = capture_io_result(() => Write::flush(writer))
+  let sink : ProgressErrorWriter = { data: [], failed: false, }
+  let writer = @io.BufWriter::new(sink, capacity=4)
+  ignore(@io.Write::write_array(writer, [b'a', b'b', b'c'][:]))
+  let result = capture_io_result(() => @io.Write::flush(writer))
   match result {
     Err(error) => assert_eq(error.kind(), ContractViolation)
     Ok(_) => fail("expected injected progress failure")
@@ -434,16 +440,16 @@ test "BufWriter rejects backend progress attached to an error" {
 
 ///|
 test "read_to_end appends to existing caller storage" {
-  let reader = MemoryReader::new(b"payload", max_chunk=2)
+  let reader = @io.MemoryReader::new(b"payload", max_chunk=2)
   let output = [b'>']
-  assert_eq(read_to_end(reader, output), 7)
+  assert_eq(@io.read_to_end(reader, output), 7)
   inspect(Bytes::from_array(output[:]), content="b\">payload\"")
 }
 
 ///|
-test "shared accumulation preserves ownership while materialization copies" {
-  let shared = read_to_shared_bytes(
-    MemoryReader::new(b"payload", max_chunk=2),
+test "shared accumulation preserves ownership and materializes a subrange" {
+  let shared = @io.read_to_shared_bytes(
+    @io.MemoryReader::new(b"payload", max_chunk=2),
     initial_capacity=8,
   )
   assert_eq(shared.to_bytes(), b"payload")
@@ -451,11 +457,12 @@ test "shared accumulation preserves ownership while materialization copies" {
   assert_true(
     physical_equal(shared.as_bytes_view().data(), clone.as_bytes_view().data()),
   )
-  let materialized = shared.to_bytes()
+  let materialized = shared.slice(1, 4).to_bytes()
+  assert_eq(materialized, b"ayl")
   assert_false(physical_equal(shared.as_bytes_view().data(), materialized))
 
-  let grown = read_to_shared_bytes(
-    MemoryReader::new(b"abcdefghij", max_chunk=3),
+  let grown = @io.read_to_shared_bytes(
+    @io.MemoryReader::new(b"abcdefghij", max_chunk=3),
     initial_capacity=2,
   )
   assert_eq(grown.to_bytes(), b"abcdefghij")
@@ -465,13 +472,13 @@ test "shared accumulation preserves ownership while materialization copies" {
     interrupted: false,
   }
   assert_eq(
-    read_to_shared_bytes(interrupted, initial_capacity=6).to_bytes(),
+    @io.read_to_shared_bytes(interrupted, initial_capacity=6).to_bytes(),
     b"retry",
   )
   assert_true(
     capture_io_result(() => {
       ignore(
-        read_to_shared_bytes(
+        @io.read_to_shared_bytes(
           InterruptedWithProgressReader::InterruptedWithProgressReader,
         ),
       )
@@ -480,7 +487,9 @@ test "shared accumulation preserves ownership while materialization copies" {
   )
   assert_true(
     capture_io_result(() => {
-      ignore(read_to_shared_bytes(MemoryReader::new(b""), initial_capacity=0))
+      ignore(
+        @io.read_to_shared_bytes(@io.MemoryReader::new(b""), initial_capacity=0),
+      )
     })
     is Err(_),
   )
@@ -491,7 +500,7 @@ test "shared accumulation preserves ownership while materialization copies" {
     raised: false,
   }
   assert_eq(
-    read_to_shared_bytes(interrupted_probe, initial_capacity=4).to_bytes(),
+    @io.read_to_shared_bytes(interrupted_probe, initial_capacity=4).to_bytes(),
     b"abcd",
   )
   let probe_error = ProbeFailureReader::{
@@ -502,7 +511,7 @@ test "shared accumulation preserves ownership while materialization copies" {
   }
   assert_true(
     capture_io_result(() => {
-      read_to_shared_bytes(probe_error, initial_capacity=4)
+      @io.read_to_shared_bytes(probe_error, initial_capacity=4)
     })
     is Err(_),
   )
@@ -514,12 +523,12 @@ test "shared accumulation preserves ownership while materialization copies" {
   }
   assert_true(
     capture_io_result(() => {
-      read_to_shared_bytes(probe_progress, initial_capacity=4)
+      @io.read_to_shared_bytes(probe_progress, initial_capacity=4)
     })
     is Err(_),
   )
   assert_true(
-    capture_io_result(() => read_to_shared_bytes(ErrorRead::ErrorRead))
+    capture_io_result(() => @io.read_to_shared_bytes(ErrorRead::ErrorRead))
     is Err(_),
   )
 }
@@ -530,26 +539,26 @@ test "shared writes preserve ranges and retry short interrupted progress" {
     [b'x', b'x', b'-', b's', b'h', b'a', b'r', b'e', b'd', b'-', b'y'][:],
   )
   let source = backing.slice(2, 10)
-  let one = MemoryWriter::new(max_chunk=2)
-  assert_eq(write_shared(one, source, offset=1, len=6), 2)
+  let one = @io.MemoryWriter::new(max_chunk=2)
+  assert_eq(@io.write_shared(one, source, offset=1, len=6), 2)
   assert_eq(one.to_bytes(), b"sh")
 
-  let short = MemoryWriter::new(max_chunk=2)
-  write_all_shared(short, source, offset=1, len=6)
+  let short = @io.MemoryWriter::new(max_chunk=2)
+  @io.write_all_shared(short, source, offset=1, len=6)
   assert_eq(short.to_bytes(), b"shared")
 
-  let interrupted : InterruptOnceWriter = { data: [], interrupted: false }
-  write_all_shared(interrupted, source, offset=1, len=6)
+  let interrupted : InterruptOnceWriter = { data: [], interrupted: false, }
+  @io.write_all_shared(interrupted, source, offset=1, len=6)
   assert_eq(Bytes::from_array(interrupted.data[:]), b"shared")
   assert_true(
     capture_io_result(() => {
-      write_all_shared(InvalidWrite::ZeroWrite, source, offset=1, len=1)
+      @io.write_all_shared(InvalidWrite::ZeroWrite, source, offset=1, len=1)
     })
     is Err(_),
   )
   assert_true(
     capture_io_result(() => {
-      write_all_shared(
+      @io.write_all_shared(
         InterruptedWithProgressWriter::InterruptedWithProgressWriter,
         source,
         offset=1,
@@ -559,15 +568,15 @@ test "shared writes preserve ranges and retry short interrupted progress" {
     is Err(_),
   )
   assert_true(
-    capture_io_result(() => write_all_shared(short, source, offset=9, len=0))
+    capture_io_result(() => @io.write_all_shared(short, source, offset=9, len=0))
     is Err(_),
   )
   assert_true(
-    capture_io_result(() => write_shared(short, source, offset=9, len=0))
+    capture_io_result(() => @io.write_shared(short, source, offset=9, len=0))
     is Err(_),
   )
-  let failing : FailingWriter = { data: [], remaining_before_error: 2 }
-  match capture_io_result(() => write_all_shared(failing, source)) {
+  let failing : FailingWriter = { data: [], remaining_before_error: 2, }
+  match capture_io_result(() => @io.write_all_shared(failing, source)) {
     Err(error) => assert_eq(error.progress(), 2)
     Ok(_) => fail("expected injected write failure")
   }
@@ -578,36 +587,52 @@ test "buffered adapters and memory fixtures retain shared snapshots" {
   let source = @buffer.SharedBytes::from_array(
     [b'a', b'b', b'c', b'd', b'e', b'f'][:],
   )
-  let memory_reader = MemoryReader::from_shared(source, max_chunk=2)
-  let round_trip = read_to_shared_bytes(memory_reader, initial_capacity=7)
+  let memory_reader = @io.MemoryReader::from_shared(source, max_chunk=2)
+  let round_trip = @io.read_to_shared_bytes(memory_reader, initial_capacity=7)
   assert_eq(round_trip.to_bytes(), b"abcdef")
+  assert_eq(memory_reader.remaining(), 0)
   assert_true(
-    capture_io_result(() => MemoryReader::from_shared(source, max_chunk=0))
+    physical_equal(
+      round_trip.as_bytes_view().data(),
+      source.as_bytes_view().data(),
+    ),
+  )
+  assert_true(
+    capture_io_result(() => @io.MemoryReader::from_shared(source, max_chunk=0))
     is Err(_),
   )
 
-  let buffered = BufReader::new(MemoryReader::from_shared(source), capacity=4)
-  assert_eq(BufRead::fill_buf(buffered), [b'a', b'b', b'c', b'd'])
-  BufRead::consume(buffered, 1)
+  let buffered = @io.BufReader::new(
+    @io.MemoryReader::from_shared(source),
+    capacity=4,
+  )
+  assert_eq(@io.BufRead::fill_buf(buffered), [b'a', b'b', b'c', b'd'])
+  @io.BufRead::consume(buffered, 1)
   let (_, unread) = buffered.into_shared_parts()
   assert_eq(unread.to_bytes(), b"bcd")
 
-  let memory_writer = MemoryWriter::new()
-  write_all_shared(memory_writer, source)
+  let memory_writer = @io.MemoryWriter::new(max_chunk=2)
+  @io.write_all_shared(memory_writer, source)
   let snapshot = memory_writer.to_shared_bytes()
-  ignore(Write::write(memory_writer, b"!", 0, 1))
+  assert_true(
+    physical_equal(
+      snapshot.as_bytes_view().data(),
+      source.as_bytes_view().data(),
+    ),
+  )
+  ignore(@io.Write::write(memory_writer, b"!", 0, 1))
   assert_eq(snapshot.to_bytes(), b"abcdef")
   assert_eq(memory_writer.to_bytes(), b"abcdef!")
 
   let mutable = @buffer.BytesMut::new()
-  let adapted = BufMutWriterAdapter::new(mutable)
-  write_all_shared(adapted, source, offset=1, len=4)
+  let adapted = @io.BufMutWriterAdapter::new(mutable)
+  @io.write_all_shared(adapted, source, offset=1, len=4)
   assert_eq(adapted.into_shared_bytes().to_bytes(), b"bcde")
 }
 
 ///|
 test "structured errors retain portable and platform context" {
-  let error = io_error(
+  let error = @io.io_error(
     PermissionDenied,
     "open",
     context="fixture",
@@ -625,17 +650,17 @@ test "structured errors retain portable and platform context" {
 
 ///|
 test "read_to_string and read_line validate UTF-8" {
-  let reader = MemoryReader::new(b"MoonBit 月", max_chunk=2)
-  inspect(read_to_string(reader), content="MoonBit 月")
-  let buffered = BufReader::new(
-    MemoryReader::new(b"alpha\nbeta", max_chunk=2),
+  let reader = @io.MemoryReader::new(b"MoonBit 月", max_chunk=2)
+  inspect(@io.read_to_string(reader), content="MoonBit 月")
+  let buffered = @io.BufReader::new(
+    @io.MemoryReader::new(b"alpha\nbeta", max_chunk=2),
     capacity=3,
   )
   let line = StringBuilder()
-  assert_eq(BufRead::read_line(buffered, line), 6)
+  assert_eq(@io.BufRead::read_line(buffered, line), 6)
   inspect(line.to_string(), content="alpha\n")
-  let invalid = MemoryReader::new(b"\xFF")
-  let result = capture_io_result(() => read_to_string(invalid))
+  let invalid = @io.MemoryReader::new(b"\xFF")
+  let result = capture_io_result(() => @io.read_to_string(invalid))
   match result {
     Err(error) => assert_eq(error.kind(), InvalidData)
     Ok(_) => fail("expected invalid UTF-8")
@@ -644,63 +669,66 @@ test "read_to_string and read_line validate UTF-8" {
 
 ///|
 test "Cursor implements read write and seek" {
-  let cursor = Cursor::new([b'a', b'b', b'c'][:])
-  assert_eq(Seek::seek(cursor, Start(1L)), 1L)
-  Write::write_all(cursor, [b'Z'][:])
-  assert_eq(Seek::stream_position(cursor), 2L)
-  Seek::rewind(cursor)
+  let cursor = @io.Cursor::new([b'a', b'b', b'c'][:])
+  assert_eq(@io.Seek::seek(cursor, Start(1L)), 1L)
+  @io.Write::write_all(cursor, [b'Z'][:])
+  assert_eq(@io.Seek::stream_position(cursor), 2L)
+  @io.Seek::rewind(cursor)
   let output = Array::make(3, (0).to_byte())
-  Read::read_exact(cursor, output.mut_view())
+  @io.Read::read_exact(cursor, output.mut_view())
   inspect(Bytes::from_array(output[:]), content="b\"aZc\"")
 }
 
 ///|
 test "BufReader seeking accounts for unread prefetched bytes" {
-  let cursor = Cursor::new([b'a', b'b', b'c', b'd', b'e'][:])
-  let reader = BufReader::new(cursor, capacity=4)
-  assert_eq(BufRead::fill_buf(reader), [b'a', b'b', b'c', b'd'])
-  BufRead::consume(reader, 1)
-  assert_eq(Seek::stream_position(reader), 1L)
-  assert_eq(Seek::seek(reader, Current(1L)), 2L)
+  let cursor = @io.Cursor::new([b'a', b'b', b'c', b'd', b'e'][:])
+  let reader = @io.BufReader::new(cursor, capacity=4)
+  assert_eq(@io.BufRead::fill_buf(reader), [b'a', b'b', b'c', b'd'])
+  @io.BufRead::consume(reader, 1)
+  assert_eq(@io.Seek::stream_position(reader), 1L)
+  assert_eq(@io.Seek::seek(reader, Current(1L)), 2L)
   let byte = Array::make(1, (0).to_byte())
-  assert_eq(Read::read_array(reader, byte.mut_view()), 1)
+  assert_eq(@io.Read::read_array(reader, byte.mut_view()), 1)
   assert_eq(byte[0], b'c')
 }
 
 ///|
 test "BufWriter flushes before seek and finish" {
-  let cursor = Cursor::new([][:])
-  let writer = BufWriter::new(cursor, capacity=4)
-  ignore(Write::write_array(writer, [b'a', b'b', b'c'][:]))
-  assert_eq(Seek::seek(writer, Start(1L)), 1L)
-  ignore(Write::write_array(writer, [b'Z'][:]))
+  let cursor = @io.Cursor::new([][:])
+  let writer = @io.BufWriter::new(cursor, capacity=4)
+  ignore(@io.Write::write_array(writer, [b'a', b'b', b'c'][:]))
+  assert_eq(@io.Seek::seek(writer, Start(1L)), 1L)
+  ignore(@io.Write::write_array(writer, [b'Z'][:]))
   let inner = writer.finish().unwrap()
   inspect(inner.to_bytes(), content="b\"aZc\"")
 }
 
 ///|
 test "Take Chain Empty and Repeat compose through Read" {
-  let chain = Chain::new(MemoryReader::new(b"ab"), MemoryReader::new(b"cd"))
-  let limited = Take::new(chain, 3L)
+  let chain = @io.Chain::new(
+    @io.MemoryReader::new(b"ab"),
+    @io.MemoryReader::new(b"cd"),
+  )
+  let limited = @io.Take::new(chain, 3L)
   let output : Array[Byte] = []
-  assert_eq(read_to_end(limited, output), 3)
+  assert_eq(@io.read_to_end(limited, output), 3)
   inspect(Bytes::from_array(output[:]), content="b\"abc\"")
-  let empty = Empty::new()
+  let empty = @io.Empty::new()
   assert_eq(
-    Read::read_array(empty, Array::make(1, (0).to_byte()).mut_view()),
+    @io.Read::read_array(empty, Array::make(1, (0).to_byte()).mut_view()),
     0,
   )
-  let repeated = Repeat::new(b'x')
+  let repeated = @io.Repeat::new(b'x')
   let repeated_output = Array::make(4, (0).to_byte())
-  assert_eq(Read::read_array(repeated, repeated_output.mut_view()), 4)
+  assert_eq(@io.Read::read_array(repeated, repeated_output.mut_view()), 4)
   inspect(Bytes::from_array(repeated_output[:]), content="b\"xxxx\"")
 }
 
 ///|
 test "LineWriter flushes complete lines and retains an incomplete tail" {
-  let sink = MemoryWriter::new()
-  let writer = LineWriter::new(sink)
-  assert_eq(Write::write_array(writer, [b'a', b'\n', b'b'][:]), 3)
+  let sink = @io.MemoryWriter::new()
+  let writer = @io.LineWriter::new(sink)
+  assert_eq(@io.Write::write_array(writer, [b'a', b'\n', b'b'][:]), 3)
   inspect(sink.to_bytes(), content="b\"a\\x0a\"")
   let (inner, pending) = writer.into_parts()
   inspect(inner.to_bytes(), content="b\"a\\x0a\"")
@@ -709,47 +737,47 @@ test "LineWriter flushes complete lines and retains an incomplete tail" {
 
 ///|
 test "sync boundary branches cover buffered reads, EOF, and invalid contracts" {
-  let reader = BufReader::new(MemoryReader::new(b"abcd"), capacity=4)
-  assert_eq(BufRead::fill_buf(reader).to_owned(), [b'a', b'b', b'c', b'd'])
+  let reader = @io.BufReader::new(@io.MemoryReader::new(b"abcd"), capacity=4)
+  assert_eq(@io.BufRead::fill_buf(reader).to_owned(), [b'a', b'b', b'c', b'd'])
   let one = Array::make(1, (0).to_byte())
-  assert_eq(Read::read_array(reader, one.mut_view()), 1)
+  assert_eq(@io.Read::read_array(reader, one.mut_view()), 1)
   assert_eq(one[0], b'a')
-  BufRead::consume(reader, 3)
-  assert_eq(BufRead::fill_buf(reader), [])
-  assert_eq(BufRead::fill_buf(reader), [])
+  @io.BufRead::consume(reader, 3)
+  assert_eq(@io.BufRead::fill_buf(reader), [])
+  assert_eq(@io.BufRead::fill_buf(reader), [])
   assert_eq(
-    capture_io_result(() => BufRead::consume(reader, -1)) is Err(_),
+    capture_io_result(() => @io.BufRead::consume(reader, -1)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => BufRead::consume(reader, 1)) is Err(_),
+    capture_io_result(() => @io.BufRead::consume(reader, 1)) is Err(_),
     true,
   )
 
-  let seek_reader = BufReader::new(
-    Cursor::new([b'a', b'b', b'c'][:]),
+  let seek_reader = @io.BufReader::new(
+    @io.Cursor::new([b'a', b'b', b'c'][:]),
     capacity=2,
   )
-  assert_eq(Seek::seek(seek_reader, Start(1L)), 1L)
+  assert_eq(@io.Seek::seek(seek_reader, Start(1L)), 1L)
   let (_, unread) = seek_reader.into_parts()
   assert_eq(unread, [])
 
   assert_eq(
-    capture_io_result(() => MemoryReader::new(b"x", max_chunk=0)) is Err(_),
+    capture_io_result(() => @io.MemoryReader::new(b"x", max_chunk=0)) is Err(_),
     true,
   )
   let writer = ProbeWriter::new()
   assert_eq(
-    capture_io_result(() => MemoryWriter::new(max_chunk=0)) is Err(_),
+    capture_io_result(() => @io.MemoryWriter::new(max_chunk=0)) is Err(_),
     true,
   )
   assert_eq(writer.flushes, 0)
-  Write::flush(writer)
+  @io.Write::flush(writer)
   assert_eq(writer.flushes, 1)
 
   assert_eq(
     capture_io_result(() => {
-      Read::read_exact(
+      @io.Read::read_exact(
         InvalidRead::InvalidRead,
         Array::make(1, (0).to_byte()).mut_view(),
       )
@@ -758,288 +786,310 @@ test "sync boundary branches cover buffered reads, EOF, and invalid contracts" {
     true,
   )
   assert_eq(
-    capture_io_result(() => read_to_end(InvalidRead::InvalidRead, [])) is Err(_),
+    capture_io_result(() => @io.read_to_end(InvalidRead::InvalidRead, []))
+    is Err(_),
     true,
   )
   assert_eq(
     capture_io_result(() => {
-      Write::write_all(InvalidWrite::InvalidWrite, [b'x'][:])
+      @io.Write::write_all(InvalidWrite::InvalidWrite, [b'x'][:])
     })
     is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Write::write_all(InvalidWrite::ZeroWrite, [b'x'][:]))
+    capture_io_result(() => {
+      @io.Write::write_all(InvalidWrite::ZeroWrite, [b'x'][:])
+    })
     is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => read_to_end(ErrorRead::ErrorRead, [])) is Err(_),
+    capture_io_result(() => @io.read_to_end(ErrorRead::ErrorRead, [])) is Err(_),
     true,
   )
 }
 
 ///|
 test "LineWriter propagates and retains pending errors" {
-  let failing : FailingWriter = { data: [], remaining_before_error: 0 }
-  let writer = LineWriter::new(failing)
-  ignore(Write::write_array(writer, [b'a', b'\n'][:]))
+  let failing : FailingWriter = { data: [], remaining_before_error: 0, }
+  let writer = @io.LineWriter::new(failing)
+  ignore(@io.Write::write_array(writer, [b'a', b'\n'][:]))
   assert_eq(
-    capture_io_result(() => Write::write_array(writer, [b'b'][:])) is Err(_),
+    capture_io_result(() => @io.Write::write_array(writer, [b'b'][:])) is Err(_),
     true,
   )
-  assert_eq(capture_io_result(() => Write::flush(writer)) is Err(_), true)
+  assert_eq(capture_io_result(() => @io.Write::flush(writer)) is Err(_), true)
 
-  let sink = MemoryWriter::new()
-  let writer = LineWriter::new(sink)
-  ignore(Write::write_array(writer, [b'x', b'\n'][:]))
-  Write::flush(writer)
+  let sink = @io.MemoryWriter::new()
+  let writer = @io.LineWriter::new(sink)
+  ignore(@io.Write::write_array(writer, [b'x', b'\n'][:]))
+  @io.Write::flush(writer)
   assert_eq(sink.to_bytes(), b"x\n")
-  ignore(Write::write_array(writer, [][:]))
+  ignore(@io.Write::write_array(writer, [][:]))
 }
 
 ///|
 test "BufWriter handles zero writes and flushes before refilling" {
-  let zero = BufWriter::new(InvalidWrite::ZeroWrite, capacity=2)
-  ignore(Write::write_array(zero, [b'x'][:]))
-  assert_eq(capture_io_result(() => Write::flush(zero)) is Err(_), true)
+  let zero = @io.BufWriter::new(InvalidWrite::ZeroWrite, capacity=2)
+  ignore(@io.Write::write_array(zero, [b'x'][:]))
+  assert_eq(capture_io_result(() => @io.Write::flush(zero)) is Err(_), true)
 
-  let sink = MemoryWriter::new(max_chunk=1)
-  let writer = BufWriter::new(sink, capacity=3)
-  ignore(Write::write_array(writer, [b'a', b'b'][:]))
-  Write::write_all(writer, [b'c', b'd', b'e', b'f'][:])
-  Write::flush(writer)
+  let sink = @io.MemoryWriter::new(max_chunk=1)
+  let writer = @io.BufWriter::new(sink, capacity=3)
+  ignore(@io.Write::write_array(writer, [b'a', b'b'][:]))
+  @io.Write::write_all(writer, [b'c', b'd', b'e', b'f'][:])
+  @io.Write::flush(writer)
   assert_eq(writer.get_ref().to_bytes(), b"abcdef")
 }
 
 ///|
 test "read_line reports invalid UTF-8 and vectored errors keep progress" {
-  let buffered = BufReader::new(
-    MemoryReader::new(Bytes::from_array([0xFF, b'\n'])),
+  let buffered = @io.BufReader::new(
+    @io.MemoryReader::new(Bytes::from_array([0xFF, b'\n'])),
     capacity=2,
   )
   let line = StringBuilder()
   assert_eq(
-    capture_io_result(() => BufRead::read_line(buffered, line)) is Err(_),
+    capture_io_result(() => @io.BufRead::read_line(buffered, line)) is Err(_),
     true,
   )
   let reader = ErrorRead::ErrorRead
   let first = Array::make(1, (0).to_byte())
   assert_eq(
-    capture_io_result(() => read_exact_vectored(reader, [first.mut_view()][:]))
+    capture_io_result(() => {
+      @io.read_exact_vectored(reader, [first.mut_view()][:])
+    })
     is Err(_),
     true,
   )
-  let writer = FailingWriter::{ data: [], remaining_before_error: 0 }
+  let writer = FailingWriter::{ data: [], remaining_before_error: 0, }
   let source : Array[ArrayView[Byte]] = [[b'x'][:]]
   assert_eq(
-    capture_io_result(() => write_all_vectored(writer, source[:])) is Err(_),
+    capture_io_result(() => @io.write_all_vectored(writer, source[:])) is Err(_),
     true,
   )
 }
 
 ///|
 test "Cursor, Empty, and Take expose bounds and ownership helpers" {
-  let cursor = Cursor::new([b'a', b'b'][:])
+  let cursor = @io.Cursor::new([b'a', b'b'][:])
   assert_eq(cursor.len(), 2)
   assert_eq(cursor.position(), 0L)
-  assert_eq(BufRead::fill_buf(cursor), [b'a', b'b'])
-  BufRead::consume(cursor, 1)
+  assert_eq(@io.BufRead::fill_buf(cursor), [b'a', b'b'])
+  @io.BufRead::consume(cursor, 1)
   assert_eq(cursor.position(), 1L)
   assert_eq(
-    capture_io_result(() => BufRead::consume(cursor, 2)) is Err(_),
+    capture_io_result(() => @io.BufRead::consume(cursor, 2)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Seek::seek(cursor, End(-3L))) is Err(_),
+    capture_io_result(() => @io.Seek::seek(cursor, End(-3L))) is Err(_),
     true,
   )
-  Write::write_all(cursor, [b'X', b'Y'][:])
+  @io.Write::write_all(cursor, [b'X', b'Y'][:])
   assert_eq(cursor.to_bytes(), b"aXY")
   assert_eq(
-    capture_io_result(() => Seek::seek(cursor, Start(-1L))) is Err(_),
+    capture_io_result(() => @io.Seek::seek(cursor, Start(-1L))) is Err(_),
     true,
   )
 
-  let empty = Empty::new()
-  assert_eq(BufRead::fill_buf(empty), [])
-  assert_eq(capture_io_result(() => BufRead::consume(empty, 1)) is Err(_), true)
+  let empty = @io.Empty::new()
+  assert_eq(@io.BufRead::fill_buf(empty), [])
+  assert_eq(
+    capture_io_result(() => @io.BufRead::consume(empty, 1)) is Err(_),
+    true,
+  )
 
-  let limited = Take::new(MemoryReader::new(b"abcd"), 2L)
+  let limited = @io.Take::new(@io.MemoryReader::new(b"abcd"), 2L)
   assert_eq(limited.remaining(), 2L)
   let dst = Array::make(1, (0).to_byte())
-  assert_eq(Read::read_array(limited, dst.mut_view()), 1)
+  assert_eq(@io.Read::read_array(limited, dst.mut_view()), 1)
   let inner = limited.into_inner()
   ignore(inner)
   assert_eq(
-    capture_io_result(() => Take::new(MemoryReader::new(b"x"), -1L)) is Err(_),
+    capture_io_result(() => @io.Take::new(@io.MemoryReader::new(b"x"), -1L))
+    is Err(_),
     true,
   )
 }
 
 ///|
 test "BufReader and BufWriter validate construction and expose parts" {
-  let source = MemoryReader::new(b"x")
+  let source = @io.MemoryReader::new(b"x")
   assert_eq(
-    capture_io_result(() => BufReader::new(source, capacity=0)) is Err(_),
+    capture_io_result(() => @io.BufReader::new(source, capacity=0)) is Err(_),
     true,
   )
-  let reader = BufReader::new(MemoryReader::new(b"x"), capacity=2)
+  let reader = @io.BufReader::new(@io.MemoryReader::new(b"x"), capacity=2)
   let empty_dst = Array::make(0, (0).to_byte())
-  assert_eq(Read::read_array(reader, empty_dst.mut_view()), 0)
-  assert_eq(BufReader::get_ref(reader).remaining(), 1)
-  assert_eq(BufReader::get_mut(reader).remaining(), 1)
+  assert_eq(@io.Read::read_array(reader, empty_dst.mut_view()), 0)
+  assert_eq(@io.BufReader::get_ref(reader).remaining(), 1)
+  assert_eq(@io.BufReader::get_mut(reader).remaining(), 1)
   let one = Array::make(1, (0).to_byte())
-  Read::read_exact(reader, one.mut_view())
-  assert_eq(BufRead::fill_buf(reader), [])
-  assert_eq(BufReader::into_inner(reader).remaining(), 0)
+  @io.Read::read_exact(reader, one.mut_view())
+  assert_eq(@io.BufRead::fill_buf(reader), [])
+  assert_eq(@io.BufReader::into_inner(reader).remaining(), 0)
 
-  let sink = MemoryWriter::new()
+  let sink = @io.MemoryWriter::new()
   assert_eq(
-    capture_io_result(() => BufWriter::new(sink, capacity=0)) is Err(_),
+    capture_io_result(() => @io.BufWriter::new(sink, capacity=0)) is Err(_),
     true,
   )
   let inner = ProbeWriter::new()
-  let writer = BufWriter::new(inner, capacity=2)
+  let writer = @io.BufWriter::new(inner, capacity=2)
   assert_eq(writer.capacity(), 2)
   assert_eq(writer.get_ref().calls, 0)
   assert_eq(writer.get_mut().calls, 0)
-  assert_eq(Write::write_array(writer, [][:]), 0)
+  assert_eq(@io.Write::write_array(writer, [][:]), 0)
   assert_eq(inner.calls, 0)
-  let seek_writer = BufWriter::new(Cursor::new([][:]), capacity=2)
-  ignore(Write::write_array(seek_writer, [b'a', b'b'][:]))
-  assert_eq(Seek::stream_position(seek_writer), 2L)
+  let seek_writer = @io.BufWriter::new(@io.Cursor::new([][:]), capacity=2)
+  ignore(@io.Write::write_array(seek_writer, [b'a', b'b'][:]))
+  assert_eq(@io.Seek::stream_position(seek_writer), 2L)
 }
 
 ///|
 test "default vectored and error helpers preserve contracts" {
-  let reader = MemoryReader::new(b"abc")
+  let reader = @io.MemoryReader::new(b"abc")
   let first = FixedArray::make(0, (0).to_byte())
   let second = FixedArray::make(2, (0).to_byte())
   assert_eq(
-    Read::read_vectored(
+    @io.Read::read_vectored(
       reader,
-      [IoSliceMut::new(first, 0, 0), IoSliceMut::new(second, 0, 2)][:],
+      [@io.IoSliceMut::new(first, 0, 0), @io.IoSliceMut::new(second, 0, 2)][:],
     ),
     2,
   )
-  assert_eq(Read::is_read_vectored(reader), false)
-  let writer = MemoryWriter::new()
-  let sources = [IoSlice::new(b"", 0, 0), IoSlice::new(b"a", 0, 1)]
-  assert_eq(Write::write_vectored(writer, sources[:]), 1)
-  assert_eq(Write::is_write_vectored(writer), false)
+  assert_eq(@io.Read::is_read_vectored(reader), false)
+  let writer = @io.MemoryWriter::new()
+  let sources = [@io.IoSlice::new(b"", 0, 0), @io.IoSlice::new(b"a", 0, 1)]
+  assert_eq(@io.Write::write_vectored(writer, sources[:]), 1)
+  assert_eq(@io.Write::is_write_vectored(writer), false)
   assert_eq(error_is_interrupted(), true)
-  let overflow = io_error(Backend, "test", progress=2147483647).add_progress(10)
-  assert_eq(overflow.progress(), 2147483647)
+  let wide = @io.io_error(Backend, "test", progress=2147483647L).add_progress(
+    10L,
+  )
+  assert_eq(wide.progress(), 2147483657L)
+  assert_eq(
+    wide.add_progress(9223372036854775807L).progress(),
+    9223372036854775807L,
+  )
 }
 
 ///|
 test "IoSlice validation and BufReader convenience APIs" {
-  let reader = BufReader::new(MemoryReader::new(b"a\nb\n"), capacity=2)
-  assert_eq(BufReader::peek(reader, 1).to_owned(), [b'a'])
-  assert_eq(BufReader::skip_until(reader, b'\n'), 2)
+  let reader = @io.BufReader::new(@io.MemoryReader::new(b"a\nb\n"), capacity=2)
+  assert_eq(@io.BufReader::peek(reader, 1).to_owned(), [b'a'])
+  assert_eq(@io.BufRead::skip_until(reader, b'\n'), 2)
   let lines = reader.lines()
   assert_eq(lines.next(), Some("b"))
   assert_eq(lines.next(), None)
-  let invalid = capture_io_result(() => IoSlice::new(b"x", 2, 0))
+  let invalid = capture_io_result(() => @io.IoSlice::new(b"x", 2, 0))
   assert_eq(invalid is Err(_), true)
   let destination = FixedArray::make(1, (0).to_byte())
-  let invalid_mut = capture_io_result(() => IoSliceMut::new(destination, 0, 2))
+  let invalid_mut = capture_io_result(() => {
+    @io.IoSliceMut::new(destination, 0, 2)
+  })
   assert_eq(invalid_mut is Err(_), true)
 }
 
 ///|
 test "memory pipe connects reader and writer endpoints" {
-  let (reader, writer) = MemoryPipe::new()
-  ignore(Write::write_array(writer, [b'p', b'i', b'n', b'g'][:]))
+  let (reader, writer) = @io.MemoryPipe::new()
+  ignore(@io.Write::write_array(writer, [b'p', b'i', b'n', b'g'][:]))
   let output = Array::make(4, (0).to_byte())
-  Read::read_exact(reader, output.mut_view())
+  @io.Read::read_exact(reader, output.mut_view())
   assert_eq(output, [b'p', b'i', b'n', b'g'])
-  Close::close(writer)
-  assert_true(Close::is_closed(writer))
+  @io.Close::close(writer)
+  assert_true(@io.Close::is_closed(writer))
 }
 
 ///|
 test "BufStream and Sink compose independent buffered halves" {
-  let stream = BufStream::new(
-    MemoryReader::new(b"in"),
-    MemoryWriter::new(),
+  let stream = @io.BufStream::new(
+    @io.MemoryReader::new(b"in"),
+    @io.MemoryWriter::new(),
     capacity=2,
   )
   let input = Array::make(2, (0).to_byte())
-  assert_eq(BufRead::fill_buf(stream).to_owned(), [b'i', b'n'])
-  BufRead::consume(stream, 1)
-  assert_eq(Read::read_array(stream, input.mut_view(end=1)), 1)
+  assert_eq(@io.BufRead::fill_buf(stream).to_owned(), [b'i', b'n'])
+  @io.BufRead::consume(stream, 1)
+  assert_eq(@io.Read::read_array(stream, input.mut_view(end=1)), 1)
   assert_eq(input[0], b'n')
-  ignore(Write::write_array(stream, [b'o', b'k'][:]))
-  Write::flush(stream)
+  ignore(@io.Write::write_array(stream, [b'o', b'k'][:]))
+  @io.Write::flush(stream)
 
-  let sink = BufWriter::new(MemoryWriter::new(), capacity=2)
-  Sink::send(sink, b"sink", 0, 4)
-  Sink::close(sink)
+  let sink = @io.BufWriter::new(@io.MemoryWriter::new(), capacity=2)
+  @io.Sink::send(sink, b"sink", 0, 4)
+  @io.Sink::close(sink)
   assert_eq(sink.buffered_len(), 0)
 }
 
 ///|
 test "adapter primary ranges reject invalid input" {
-  let cursor = Cursor::new([b'x'][:])
+  let cursor = @io.Cursor::new([b'x'][:])
   let destination = FixedArray::make(1, (0).to_byte())
   assert_eq(
     capture_io_result(() => {
-      ignore(Read::read(MemoryReader::new(b"x"), destination, 2, 1))
+      ignore(@io.Read::read(@io.MemoryReader::new(b"x"), destination, 2, 1))
     })
     is Err(_),
     true,
   )
   assert_eq(
     capture_io_result(() => {
-      ignore(Write::write(MemoryWriter::new(), b"x", 2, 1))
+      ignore(@io.Write::write(@io.MemoryWriter::new(), b"x", 2, 1))
     })
     is Err(_),
     true,
   )
-  let invalid_buffered = BufWriter::new(MemoryWriter::new())
+  let invalid_buffered = @io.BufWriter::new(@io.MemoryWriter::new())
   assert_eq(
-    capture_io_result(() => ignore(Write::write(invalid_buffered, b"x", 2, 1)))
+    capture_io_result(() => {
+      ignore(@io.Write::write(invalid_buffered, b"x", 2, 1))
+    })
     is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Read::read(cursor, destination, 2, 1)) is Err(_),
+    capture_io_result(() => @io.Read::read(cursor, destination, 2, 1)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Write::write(cursor, b"x", 2, 1)) is Err(_),
+    capture_io_result(() => @io.Write::write(cursor, b"x", 2, 1)) is Err(_),
     true,
   )
-  let repeated = Repeat::new(b'r')
+  let repeated = @io.Repeat::new(b'r')
   assert_eq(
-    capture_io_result(() => Read::read(repeated, destination, -1, 1)) is Err(_),
+    capture_io_result(() => @io.Read::read(repeated, destination, -1, 1))
+    is Err(_),
     true,
   )
-  let limited = Take::new(MemoryReader::new(b"x"), 1L)
+  let limited = @io.Take::new(@io.MemoryReader::new(b"x"), 1L)
   assert_eq(
-    capture_io_result(() => Read::read(limited, destination, 2, 1)) is Err(_),
+    capture_io_result(() => @io.Read::read(limited, destination, 2, 1))
+    is Err(_),
     true,
   )
-  let offset_limited = Take::new(MemoryReader::new(b"abcd"), 4L)
+  let offset_limited = @io.Take::new(@io.MemoryReader::new(b"abcd"), 4L)
   let offset_destination = FixedArray::make(6, b'-')
-  assert_eq(Read::read(offset_limited, offset_destination, 2, 2), 2)
+  assert_eq(@io.Read::read(offset_limited, offset_destination, 2, 2), 2)
   assert_eq(offset_destination.unsafe_reinterpret_as_bytes(), b"--ab--")
-  let line_writer = LineWriter::new(MemoryWriter::new())
+  let line_writer = @io.LineWriter::new(@io.MemoryWriter::new())
   assert_eq(
-    capture_io_result(() => Write::write(line_writer, b"x", 2, 1)) is Err(_),
+    capture_io_result(() => @io.Write::write(line_writer, b"x", 2, 1)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Sink::send(invalid_buffered, b"x", 2, 1)) is Err(_),
+    capture_io_result(() => @io.Sink::send(invalid_buffered, b"x", 2, 1))
+    is Err(_),
     true,
   )
 }
 
 ///|
 test "BufReader buffer split and relative seek helpers" {
-  let reader = BufReader::new(MemoryReader::new(b"a,b"), capacity=2)
+  let reader = @io.BufReader::new(@io.MemoryReader::new(b"a,b"), capacity=2)
   assert_eq(reader.peek(1).to_owned(), [b'a'])
   assert_eq(reader.buffer().to_owned(), [b'a', b','])
   let split = reader.split(b',')
@@ -1055,14 +1105,17 @@ test "BufReader buffer split and relative seek helpers" {
     },
   )
 
-  let seekable = BufReader::new(Cursor::new([b'a', b'b', b'c'][:]), capacity=2)
-  ignore(BufRead::fill_buf(seekable))
+  let seekable = @io.BufReader::new(
+    @io.Cursor::new([b'a', b'b', b'c'][:]),
+    capacity=2,
+  )
+  ignore(@io.BufRead::fill_buf(seekable))
   seekable.seek_relative(1L)
-  assert_eq(Seek::stream_position(seekable), 1L)
+  assert_eq(@io.Seek::stream_position(seekable), 1L)
   let destination = FixedArray::make(1, (0).to_byte())
   assert_true(
     try {
-      ignore(Read::read(seekable, destination, 2, 1))
+      ignore(@io.Read::read(seekable, destination, 2, 1))
       false
     } catch {
       _ => true
@@ -1072,8 +1125,11 @@ test "BufReader buffer split and relative seek helpers" {
 
 ///|
 test "lazy cursors and buffer adapters preserve progress" {
-  let reader = BufReader::new(MemoryReader::new(b"one\r\ntwo\n"), capacity=3)
-  assert_true(BufRead::has_data_left(reader))
+  let reader = @io.BufReader::new(
+    @io.MemoryReader::new(b"one\r\ntwo\n"),
+    capacity=3,
+  )
+  assert_true(@io.BufRead::has_data_left(reader))
   let lines = reader.lines()
   assert_eq(lines.next(), Some("one"))
   assert_eq(lines.next(), Some("two"))
@@ -1083,85 +1139,85 @@ test "lazy cursors and buffer adapters preserve progress" {
     @buffer.SharedBytes::from_array([b'a', b'b'][:]).cursor(),
     @buffer.SharedBytes::from_array([b'c'][:]).cursor(),
   )
-  let adapted = BufReaderAdapter::new(source)
+  let adapted = @io.BufReaderAdapter::new(source)
   let destination = Array::make(3, (0).to_byte())
-  Read::read_exact(adapted, destination.mut_view())
+  @io.Read::read_exact(adapted, destination.mut_view())
   assert_eq(destination, [b'a', b'b', b'c'])
-  assert_eq(BufRead::has_data_left(adapted), false)
+  assert_eq(@io.BufRead::has_data_left(adapted), false)
 
   let mutable = @buffer.BytesMut::new(max_capacity=3)
-  let writer = BufMutWriterAdapter::new(mutable)
-  Write::write_all(writer, [b'x', b'y', b'z'][:])
+  let writer = @io.BufMutWriterAdapter::new(mutable)
+  @io.Write::write_all(writer, [b'x', b'y', b'z'][:])
   assert_eq(writer.get_ref().view(), [b'x', b'y', b'z'])
 
-  let buffered = BufWriter::new(MemoryWriter::new(), capacity=4)
-  ignore(Write::write_array(buffered, [b'p', b'q'][:]))
+  let buffered = @io.BufWriter::new(@io.MemoryWriter::new(), capacity=4)
+  ignore(@io.Write::write_array(buffered, [b'p', b'q'][:]))
   assert_eq(buffered.buffer().to_owned(), [b'p', b'q'])
 }
 
 ///|
 fn error_is_interrupted() -> Bool {
-  io_error(Interrupted, "test").is_interrupted()
+  @io.io_error(Interrupted, "test").is_interrupted()
 }
 
 ///|
 test "sync failure matrix covers adapters pipes and exact progress contracts" {
   let source = @buffer.SharedBytes::from_array([b'a'][:]).cursor()
-  let reader = BufReaderAdapter::new(source)
+  let reader = @io.BufReaderAdapter::new(source)
   assert_eq(reader.get_ref().remaining(), 1)
   assert_eq(
     capture_io_result(() => {
-      ignore(Read::read(reader, FixedArray::make(1, b'-'), 2, 1))
+      ignore(@io.Read::read(reader, FixedArray::make(1, b'-'), 2, 1))
     })
     is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => BufRead::consume(reader, 2)) is Err(_),
+    capture_io_result(() => @io.BufRead::consume(reader, 2)) is Err(_),
     true,
   )
   ignore(reader.into_inner())
 
   let mutable = @buffer.BytesMut::new(max_capacity=1)
-  let writer = BufMutWriterAdapter::new(mutable)
+  let writer = @io.BufMutWriterAdapter::new(mutable)
   assert_eq(
-    capture_io_result(() => Write::write(writer, b"ab", 0, 2)) is Err(_),
+    capture_io_result(() => @io.Write::write(writer, b"ab", 0, 2)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Write::write(writer, b"x", 2, 1)) is Err(_),
+    capture_io_result(() => @io.Write::write(writer, b"x", 2, 1)) is Err(_),
     true,
   )
-  Write::flush(writer)
+  @io.Write::flush(writer)
   ignore(writer.into_inner())
 
-  let (pipe_reader, pipe_writer) = MemoryPipe::new()
+  let (pipe_reader, pipe_writer) = @io.MemoryPipe::new()
   let one = FixedArray::make(1, b'-')
-  assert_eq(Read::read(pipe_reader, one, 0, 1), 0)
-  assert_eq(BufRead::fill_buf(pipe_reader), [])
+  assert_eq(@io.Read::read(pipe_reader, one, 0, 1), 0)
+  assert_eq(@io.BufRead::fill_buf(pipe_reader), [])
   assert_eq(
-    capture_io_result(() => Read::read(pipe_reader, one, 2, 1)) is Err(_),
+    capture_io_result(() => @io.Read::read(pipe_reader, one, 2, 1)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => BufRead::consume(pipe_reader, 1)) is Err(_),
+    capture_io_result(() => @io.BufRead::consume(pipe_reader, 1)) is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => Write::write(pipe_writer, b"x", 2, 1)) is Err(_),
+    capture_io_result(() => @io.Write::write(pipe_writer, b"x", 2, 1)) is Err(_),
     true,
   )
-  Write::flush(pipe_writer)
-  Close::close(pipe_reader)
-  assert_true(Close::is_closed(pipe_reader))
+  @io.Write::flush(pipe_writer)
+  @io.Close::close(pipe_reader)
+  assert_true(@io.Close::is_closed(pipe_reader))
   assert_eq(
-    capture_io_result(() => Write::write(pipe_writer, b"x", 0, 1)) is Err(_),
+    capture_io_result(() => @io.Write::write(pipe_writer, b"x", 0, 1)) is Err(_),
     true,
   )
 
   assert_eq(
     capture_io_result(() => {
-      Read::read_exact(
+      @io.Read::read_exact(
         InterruptedWithProgressReader::InterruptedWithProgressReader,
         Array::make(1, b'-').mut_view(),
       )
@@ -1171,7 +1227,7 @@ test "sync failure matrix covers adapters pipes and exact progress contracts" {
   )
   assert_eq(
     capture_io_result(() => {
-      Write::write_all(
+      @io.Write::write_all(
         InterruptedWithProgressWriter::InterruptedWithProgressWriter,
         [b'x'][:],
       )
@@ -1180,30 +1236,37 @@ test "sync failure matrix covers adapters pipes and exact progress contracts" {
     true,
   )
   let fixed = FixedArray::make(2, b'-')
-  read_exact_fixed(MemoryReader::new(b"ab", max_chunk=1), fixed, 0, 2)
+  @io.read_exact_fixed(@io.MemoryReader::new(b"ab", max_chunk=1), fixed, 0, 2)
   assert_eq(fixed.unsafe_reinterpret_as_bytes(), b"ab")
   assert_eq(
     capture_io_result(() => {
-      read_exact_fixed(MemoryReader::new(b""), fixed, 0, 1)
+      @io.read_exact_fixed(@io.MemoryReader::new(b""), fixed, 0, 1)
     })
     is Err(_),
     true,
   )
   assert_eq(
     capture_io_result(() => {
-      read_exact_fixed(MemoryReader::new(b""), fixed, 3, 1)
+      @io.read_exact_fixed(@io.MemoryReader::new(b""), fixed, 3, 1)
     })
     is Err(_),
     true,
   )
-  write_all_bytes(MemoryWriter::new(max_chunk=1), b"abc", offset=1, len=2)
+  @io.write_all_bytes(
+    @io.MemoryWriter::new(max_chunk=1),
+    b"abc",
+    offset=1,
+    len=2,
+  )
   assert_eq(
-    capture_io_result(() => write_all_bytes(InvalidWrite::ZeroWrite, b"x"))
+    capture_io_result(() => @io.write_all_bytes(InvalidWrite::ZeroWrite, b"x"))
     is Err(_),
     true,
   )
   assert_eq(
-    capture_io_result(() => write_all_bytes(MemoryWriter::new(), b"x", offset=2))
+    capture_io_result(() => {
+      @io.write_all_bytes(@io.MemoryWriter::new(), b"x", offset=2)
+    })
     is Err(_),
     true,
   )
@@ -1211,42 +1274,44 @@ test "sync failure matrix covers adapters pipes and exact progress contracts" {
 
 ///|
 test "sync lazy cursors expose recovery and invalid UTF-8" {
-  let lines = BufReader::new(MemoryReader::new(b"x\n"), capacity=1).lines()
+  let lines = @io.BufReader::new(@io.MemoryReader::new(b"x\n"), capacity=1).lines()
   assert_eq(lines.next(), Some("x"))
   ignore(lines.into_inner())
-  let invalid = BufReader::new(
-    MemoryReader::new(Bytes::from_array([0xFF, b'\n'])),
+  let invalid = @io.BufReader::new(
+    @io.MemoryReader::new(Bytes::from_array([0xFF, b'\n'])),
     capacity=2,
   ).lines()
   assert_eq(capture_io_result(() => invalid.next()) is Err(_), true)
-  let split = BufReader::new(MemoryReader::new(b"x"), capacity=1).split(b',')
+  let split = @io.BufReader::new(@io.MemoryReader::new(b"x"), capacity=1).split(
+    b',',
+  )
   ignore(split.into_inner())
 }
 
 ///|
 test "LineWriter flush commits incomplete tails and reports tail failures" {
-  let sink = MemoryWriter::new(max_chunk=1)
-  let writer = LineWriter::new(sink)
-  ignore(Write::write_array(writer, [b'a', b'b'][:]))
-  Write::flush(writer)
+  let sink = @io.MemoryWriter::new(max_chunk=1)
+  let writer = @io.LineWriter::new(sink)
+  ignore(@io.Write::write_array(writer, [b'a', b'b'][:]))
+  @io.Write::flush(writer)
   assert_eq(sink.to_bytes(), b"ab")
 
-  let failing : FailingWriter = { data: [], remaining_before_error: 0 }
-  let failed = LineWriter::new(failing)
-  ignore(Write::write_array(failed, [b'x'][:]))
-  assert_eq(capture_io_result(() => Write::flush(failed)) is Err(_), true)
+  let failing : FailingWriter = { data: [], remaining_before_error: 0, }
+  let failed = @io.LineWriter::new(failing)
+  ignore(@io.Write::write_array(failed, [b'x'][:]))
+  assert_eq(capture_io_result(() => @io.Write::flush(failed)) is Err(_), true)
 }
 
 ///|
-fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
+fn io_state_model_holds(seed : UInt32, steps : Int32) -> Bool {
   try {
     let cursor_model = Array::makei(32, i => (i % 251).to_byte())
-    let cursor = Cursor::new(cursor_model[:])
+    let cursor = @io.Cursor::new(cursor_model[:])
     let buffered_model : Array[Byte] = []
-    let buffered_sink = MemoryWriter::new(max_chunk=3)
-    let buffered = BufWriter::new(buffered_sink, capacity=7)
+    let buffered_sink = @io.MemoryWriter::new(max_chunk=3)
+    let buffered = @io.BufWriter::new(buffered_sink, capacity=7)
     let vectored_model : Array[Byte] = []
-    let vectored_sink = MemoryWriter::new(max_chunk=2)
+    let vectored_sink = @io.MemoryWriter::new(max_chunk=2)
     let mut state = seed
     for _ in 0..<steps {
       state = state * 1664525U + 1013904223U
@@ -1254,9 +1319,9 @@ fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
         0 => {
           let position = (state %
           (cursor_model.length() + 5).reinterpret_as_uint()).reinterpret_as_int()
-          ignore(Seek::seek(cursor, Start(position.to_int64())))
+          ignore(@io.Seek::seek(cursor, Start(position.to_int64())))
           let value = (state >> 8).to_byte()
-          Write::write_all(cursor, [value][:])
+          @io.Write::write_all(cursor, [value][:])
           if position == cursor_model.length() {
             cursor_model.push(value)
           } else if position > cursor_model.length() {
@@ -1269,11 +1334,11 @@ fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
         1 => {
           let position = (state %
           (cursor_model.length() + 1).reinterpret_as_uint()).reinterpret_as_int()
-          ignore(Seek::seek(cursor, Start(position.to_int64())))
+          ignore(@io.Seek::seek(cursor, Start(position.to_int64())))
           let requested = ((state >> 12) % 5U).reinterpret_as_int()
           let output = Array::make(requested, (0).to_byte())
-          let count = Read::read_array(cursor, output.mut_view())
-          let expected = Int::min(requested, cursor_model.length() - position)
+          let count = @io.Read::read_array(cursor, output.mut_view())
+          let expected = Int32::min(requested, cursor_model.length() - position)
           if count != expected ||
             output[0:count] != cursor_model[position:position + count] {
             return false
@@ -1284,13 +1349,13 @@ fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
           let source = Array::makei(length, i => {
             ((state >> (i % 3)) + i.reinterpret_as_uint()).to_byte()
           })
-          Write::write_all(buffered, source[:])
+          @io.Write::write_all(buffered, source[:])
           for byte in source {
             buffered_model.push(byte)
           }
         }
         3 => {
-          Write::flush(buffered)
+          @io.Write::flush(buffered)
           if buffered_sink.to_bytes() != Bytes::from_array(buffered_model[:]) {
             return false
           }
@@ -1298,7 +1363,7 @@ fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
         _ => {
           let first = [(state >> 8).to_byte(), (state >> 16).to_byte()]
           let second = [(state >> 24).to_byte()]
-          write_all_vectored(vectored_sink, [first[:], second[:]][:])
+          @io.write_all_vectored(vectored_sink, [first[:], second[:]][:])
           for byte in first {
             vectored_model.push(byte)
           }
@@ -1314,7 +1379,7 @@ fn io_state_model_holds(seed : UInt, steps : Int) -> Bool {
         return false
       }
     }
-    Write::flush(buffered)
+    @io.Write::flush(buffered)
     buffered_sink.to_bytes() == Bytes::from_array(buffered_model[:])
   } catch {
     _ => false
@@ -1338,4 +1403,97 @@ test "fixed-seed seek vectored and BufWriter state model is replayable" {
     }
     fail("I/O model failed: seed=0x5EED1234 minimal_prefix=\{low}")
   }
+}
+
+///|
+test "empty reads do not advance Chain and reads past Cursor EOF stay at EOF" {
+  let chain = @io.Chain::new(
+    @io.MemoryReader::new(b"a"),
+    @io.MemoryReader::new(b"b"),
+  )
+  let dst = FixedArray::make(1, b'-')
+  assert_true(
+    capture_io_result(() => @io.Read::read(chain, dst, 1, 1)) is Err(e) &&
+    e.kind() == InvalidInput,
+  )
+  assert_eq(@io.Read::read(chain, dst, 0, 0), 0)
+  assert_eq(@io.read_to_string(chain), "ab")
+  let cursor = @io.Cursor::new([b'a'][:])
+  assert_eq(@io.Seek::seek(cursor, Start(5L)), 5L)
+  assert_eq(@io.Read::read(cursor, dst, 0, 1), 0)
+  assert_true(@io.BufRead::fill_buf(cursor).is_empty())
+  assert_eq(cursor.position(), 5L)
+  assert_eq(@io.Write::write(cursor, b"", 0, 0), 0)
+  ignore(@io.Seek::seek(cursor, Start(2147483647L)))
+  assert_true(
+    capture_io_result(() => @io.Write::write(cursor, b"x", 0, 1)) is Err(e) &&
+    e.kind() == InvalidInput,
+  )
+  assert_eq(cursor.to_bytes(), b"a")
+}
+
+///|
+test "fixed I/O retries interruptions and reports accepted bytes" {
+  let source : InterruptOnceReader = {
+    data: b"ab",
+    position: 0,
+    interrupted: false,
+  }
+  let dst = FixedArray::make(2, b'-')
+  @io.read_exact_fixed(source, dst, 0, 2)
+  assert_eq(dst.unsafe_reinterpret_as_bytes(), b"ab")
+  let sink : InterruptOnceWriter = { data: [], interrupted: false, }
+  @io.write_all_bytes(sink, b"ab")
+  assert_eq(Bytes::from_array(sink.data), b"ab")
+  let failing : FailingWriter = { data: [], remaining_before_error: 2, }
+  let progress = try {
+    @io.write_all_bytes(failing, b"abc")
+    -1L
+  } catch {
+    err => err.progress()
+  }
+  assert_eq(progress, 2)
+}
+
+///|
+test "buffer recovery snapshots survive reuse through another reference" {
+  let reader = @io.BufReader::new(@io.MemoryReader::new(b"abcd"), capacity=2)
+  ignore(@io.BufRead::fill_buf(reader))
+  let (_, read) = reader.into_shared_parts()
+  ignore(@io.read_to_string(reader))
+  assert_eq(read.to_bytes(), b"ab")
+  let writer = @io.BufWriter::new(@io.MemoryWriter::new(), capacity=4)
+  @io.write_all_bytes(writer, b"ab")
+  let (_, pending) = writer.into_parts()
+  @io.Write::flush(writer)
+  @io.write_all_bytes(writer, b"cd")
+  assert_eq(pending.to_bytes(), b"ab")
+}
+
+///|
+test "buffered pipe sees later writes and closes each endpoint independently" {
+  let (reader, writer) = @io.MemoryPipe::new()
+  let buffered = @io.BufReader::new(reader, capacity=4)
+  assert_eq(@io.BufRead::fill_buf(buffered), [])
+  @io.write_all_bytes(writer, b"abc")
+  @io.Close::close(writer)
+  assert_eq(@io.BufRead::fill_buf(buffered), [b'a', b'b', b'c'])
+  assert_true(
+    capture_io_result(() => @io.write_all_bytes(writer, b"x")) is Err(e) &&
+    e.kind() == Closed,
+  )
+  @io.Close::close(reader)
+  assert_true(
+    capture_io_result(() => @io.BufRead::fill_buf(reader)) is Err(e) &&
+    e.kind() == Closed,
+  )
+  let dst = FixedArray::make(1, b'-')
+  assert_true(
+    capture_io_result(() => @io.Read::read(reader, dst, 0, 1)) is Err(e) &&
+    e.kind() == Closed,
+  )
+  assert_true(
+    capture_io_result(() => @io.BufRead::consume(reader, 0)) is Err(e) &&
+    e.kind() == Closed,
+  )
 }

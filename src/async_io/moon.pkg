@@ -1,26 +1,21 @@
 import {
   "ZSeanYves/bufferutils/buffer",
   "ZSeanYves/bufferutils/io" @syncio,
-  "moonbitlang/async",
-  "moonbitlang/async/aqueue",
-  "moonbitlang/async/fs",
-  "moonbitlang/async/io" @runtime_io,
-  "moonbitlang/async/os_error",
-  "moonbitlang/async/types" @async_types,
-  "moonbitlang/async/socket",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/aqueue",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/io" @runtime_io,
+  "moonbitlang/core/async/os_error",
+  "moonbitlang/core/async/types" @async_types,
+  "moonbitlang/core/async/socket",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/utf8",
 }
 
-import {
-  "moonbitlang/async/fs",
-} for "test"
-
 supported_targets = "native"
 
+max_concurrent_tests = 1
+
 options(
-  "is-main": false,
-  "preferred-target": "native",
-  "max-concurrent-tests": 1,
   "native-stub": [ "native.c" ],
 )

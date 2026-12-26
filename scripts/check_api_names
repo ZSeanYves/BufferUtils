@@ -13,8 +13,8 @@ fail() {
 while IFS='|' read -r package declaration; do
   [[ "$package" == \#* || -z "$declaration" ]] && continue
 
-  if [[ "$declaration" =~ ^pub(\(open\)|\(all\))?\ (suberror|struct|enum|trait)\ ([A-Za-z][A-Za-z0-9_]*) ]]; then
-    name=${BASH_REMATCH[3]}
+  if [[ "$declaration" =~ ^(pub(\(open\)|\(all\))?\ (suberror|struct|enum|trait)|type)\ ([A-Za-z][A-Za-z0-9_]*) ]]; then
+    name=${BASH_REMATCH[4]}
     [[ "$name" =~ ^[A-Z][A-Za-z0-9]*$ ]] || \
       fail "public type is not PascalCase: $package|$declaration"
     if [[ "$name" == Async* && "$package" != async_io ]]; then
@@ -38,13 +38,13 @@ while IFS='|' read -r package declaration; do
       fail "public function is not lower_snake_case: $package|$declaration"
   fi
 
-  if [[ "$declaration" =~ ^\ \ ([A-Za-z][A-Za-z0-9_]*)\ : ]]; then
-    field=${BASH_REMATCH[1]}
+  if [[ "$declaration" =~ ^\ \ (mut\ )?([A-Za-z][A-Za-z0-9_]*)\ : ]]; then
+    field=${BASH_REMATCH[2]}
     [[ "$field" =~ ^[a-z][a-z0-9_]*$ ]] || \
       fail "public field is not lower_snake_case: $package|$declaration"
   fi
-  if [[ "$declaration" =~ ^\ \ fn\ ([A-Za-z][A-Za-z0-9_]*)\( ]]; then
-    name=${BASH_REMATCH[1]}
+  if [[ "$declaration" =~ ^\ \ (async\ )?fn\ ([A-Za-z][A-Za-z0-9_]*)\( ]]; then
+    name=${BASH_REMATCH[2]}
     [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || \
       fail "public trait method is not lower_snake_case: $package|$declaration"
   fi

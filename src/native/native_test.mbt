@@ -15,7 +15,7 @@ fn ensure_native_test_dir() -> Unit raise @fs.IOError {
 test "NativeFile v1 streams, flushes, seeks, and closes" {
   ensure_native_test_dir()
   let path = native_test_dir + "/roundtrip.bin"
-  let writer = NativeFile::create(path)
+  let writer = @native.NativeFile::create(path)
   assert_true(
     try {
       ignore(@io.Write::write(writer, b"x", 2, 1))
@@ -33,7 +33,7 @@ test "NativeFile v1 streams, flushes, seeks, and closes" {
   @io.Close::close(writer)
   assert_eq(@io.Close::is_closed(writer), true)
 
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let direct = FixedArray::make(1, (0).to_byte())
   assert_eq(@io.Read::read(reader, direct, 0, 0), 0)
   assert_eq(@io.Seek::stream_position(reader), 0L)
@@ -69,7 +69,7 @@ test "NativeFile fixed-array reads honor destination offsets" {
   ensure_native_test_dir()
   let path = native_test_dir + "/fixed-read.bin"
   @fs.write_bytes_to_file(path, Bytes::from_array([b'a', b'b', b'c', b'd'][:]))
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let destination = FixedArray::make(6, b'-')
   assert_eq(@io.Read::read_fixed(reader, destination, 2, 3), 3)
   assert_eq(destination[0], b'-')
@@ -100,7 +100,7 @@ test "NativeFile fixed-array reads honor destination offsets" {
 test "NativeFile vectored I/O preserves ordering" {
   ensure_native_test_dir()
   let path = native_test_dir + "/vectored.bin"
-  let writer = NativeFile::create(path)
+  let writer = @native.NativeFile::create(path)
   let sources = [
     @io.IoSlice::new(b"", 0, 0),
     @io.IoSlice::new(b"-ab-", 1, 2),
@@ -122,7 +122,7 @@ test "NativeFile vectored I/O preserves ordering" {
   }
   assert_eq(closed_write, true)
 
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let first = FixedArray::make(3, b'-')
   let second = FixedArray::make(3, b'-')
   let destinations = [
@@ -147,7 +147,7 @@ test "NativeFile vectored methods retain access and closed errors" {
   ensure_native_test_dir()
   let path = native_test_dir + "/vectored-errors.bin"
   @fs.write_bytes_to_file(path, b"x")
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let writable = FixedArray::make(1, (0).to_byte())
   let destinations = [@io.IoSliceMut::new(writable, 0, 1)]
   let write_on_read_only = try {
@@ -178,14 +178,14 @@ test "NativeFile vectored methods retain access and closed errors" {
 ///|
 test "NativeFile v1 reports closed and missing resources structurally" {
   let missing = try {
-    ignore(NativeFile::open_read(native_test_dir + "/missing.bin"))
+    ignore(@native.NativeFile::open_read(native_test_dir + "/missing.bin"))
     false
   } catch {
     error => error.kind() == @io.NotFound && error.raw_code() != 0
   }
   assert_eq(missing, true)
   let missing_map = try {
-    ignore(MappedBytes::open(native_test_dir + "/missing.bin"))
+    ignore(@native.MappedBytes::open(native_test_dir + "/missing.bin"))
     false
   } catch {
     error => error.kind() == @io.NotFound && error.raw_code() != 0
@@ -197,13 +197,13 @@ test "NativeFile v1 reports closed and missing resources structurally" {
 test "NativeFile v1 append preserves existing bytes" {
   ensure_native_test_dir()
   let path = native_test_dir + "/append.bin"
-  let first = NativeFile::create(path)
+  let first = @native.NativeFile::create(path)
   @io.Write::write_all(first, [b'a', b'b'][:])
   @io.Close::close(first)
-  let second = NativeFile::append(path)
+  let second = @native.NativeFile::append(path)
   @io.Write::write_all(second, [b'c', b'd'][:])
   @io.Close::close(second)
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let output = Array::make(4, (0).to_byte())
   @io.Read::read_exact(reader, output.mut_view())
   assert_eq(output, [b'a', b'b', b'c', b'd'])
@@ -218,7 +218,7 @@ test "MappedBytes v1 shares slices and closes idempotently" {
     path,
     Bytes::from_array([b'a', b'b', b'c', b'd', b'e'][:]),
   )
-  let root = MappedBytes::open(path)
+  let root = @native.MappedBytes::open(path)
   let slice = root.slice(1, 3)
   assert_eq(root.len(), 5)
   assert_eq(slice.len(), 3)
@@ -291,10 +291,10 @@ test "MappedBytes v1 shares slices and closes idempotently" {
 
 ///|
 test "NativeTcp performs a loopback roundtrip and closes idempotently" {
-  let listener = NativeTcpListener::bind("127.0.0.1", 0)
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
   let port = listener.local_port()
   assert_true(port > 0)
-  let client = NativeTcpStream::connect("127.0.0.1", port)
+  let client = @native.NativeTcpStream::connect("127.0.0.1", port)
   let server = listener.accept()
   assert_eq(client.read_timeout_ms(), None)
   assert_eq(client.write_timeout_ms(), None)
@@ -303,8 +303,8 @@ test "NativeTcp performs a loopback roundtrip and closes idempotently" {
   let client_local = client.local_addr()
   let client_peer = client.peer_addr()
   let listener_local = listener.local_addr()
-  assert_eq(client_local.family, SocketAddressFamily::Ipv4)
-  assert_eq(client_peer.family, SocketAddressFamily::Ipv4)
+  assert_eq(client_local.family, @native.SocketAddressFamily::Ipv4)
+  assert_eq(client_peer.family, @native.SocketAddressFamily::Ipv4)
   assert_eq(client_local.host, "127.0.0.1")
   assert_eq(client_peer.host, "127.0.0.1")
   assert_eq(client_peer.port, port)
@@ -403,7 +403,7 @@ test "NativeTcp performs a loopback roundtrip and closes idempotently" {
 test "native access-mode and closed mmap branches remain structured" {
   ensure_native_test_dir()
   let path = native_test_dir + "/access-mode.bin"
-  let writer = NativeFile::create(path)
+  let writer = @native.NativeFile::create(path)
   let destination = FixedArray::make(1, b'-')
   let destinations = [@io.IoSliceMut::new(destination, 0, 1)]
   assert_eq(
@@ -417,7 +417,7 @@ test "native access-mode and closed mmap branches remain structured" {
   )
   @io.Close::close(writer)
   @fs.write_bytes_to_file(path, b"abc")
-  let mapped = MappedBytes::open(path)
+  let mapped = @native.MappedBytes::open(path)
   assert_eq(mapped.len(), 3)
   @io.Close::close(mapped)
   assert_eq(mapped.len(), 0)
@@ -425,8 +425,11 @@ test "native access-mode and closed mmap branches remain structured" {
 
 ///|
 test "NativeTcp vectored I/O preserves one ordered message" {
-  let listener = NativeTcpListener::bind("127.0.0.1", 0)
-  let client = NativeTcpStream::connect("127.0.0.1", listener.local_port())
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
+  let client = @native.NativeTcpStream::connect(
+    "127.0.0.1",
+    listener.local_port(),
+  )
   let server = listener.accept()
   let message = [
     @io.IoSlice::new(b"vec", 0, 3),
@@ -452,7 +455,7 @@ test "NativeTcp vectored I/O preserves one ordered message" {
 ///|
 test "Native TCP validates ranges and closed resource errors" {
   let invalid_host = try {
-    ignore(NativeTcpStream::connect("", 1))
+    ignore(@native.NativeTcpStream::connect("", 1))
     false
   } catch {
     error => error.kind() == @io.InvalidInput
@@ -460,7 +463,7 @@ test "Native TCP validates ranges and closed resource errors" {
   assert_true(invalid_host)
   assert_true(
     try {
-      ignore(NativeTcpStream::connect("127.0.0.1", 70000))
+      ignore(@native.NativeTcpStream::connect("127.0.0.1", 70000))
       false
     } catch {
       _ => true
@@ -468,14 +471,17 @@ test "Native TCP validates ranges and closed resource errors" {
   )
   assert_true(
     try {
-      ignore(NativeTcpListener::bind("127.0.0.1", 70000))
+      ignore(@native.NativeTcpListener::bind("127.0.0.1", 70000))
       false
     } catch {
       _ => true
     },
   )
-  let listener = NativeTcpListener::bind("127.0.0.1", 0)
-  let client = NativeTcpStream::connect("127.0.0.1", listener.local_port())
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
+  let client = @native.NativeTcpStream::connect(
+    "127.0.0.1",
+    listener.local_port(),
+  )
   let server = listener.accept()
   let destination = FixedArray::make(1, (0).to_byte())
   assert_true(
@@ -585,7 +591,7 @@ test "Native TCP validates ranges and closed resource errors" {
 test "Native resources reject operations after close and wrong access mode" {
   ensure_native_test_dir()
   let path = native_test_dir + "/access.bin"
-  let writer = NativeFile::create(path)
+  let writer = @native.NativeFile::create(path)
   let read_wrong = try {
     ignore(
       @io.Read::read_array(writer, Array::make(1, (0).to_byte()).mut_view()),
@@ -611,7 +617,7 @@ test "Native resources reject operations after close and wrong access mode" {
   }
   assert_eq(closed_write, true)
 
-  let reader = NativeFile::open_read(path)
+  let reader = @native.NativeFile::open_read(path)
   let write_wrong = try {
     ignore(@io.Write::write_array(reader, [b'x'][:]))
     false
@@ -621,7 +627,7 @@ test "Native resources reject operations after close and wrong access mode" {
   assert_eq(write_wrong, true)
   @io.Close::close(reader)
 
-  let mapped = MappedBytes::open(path)
+  let mapped = @native.MappedBytes::open(path)
   let bad_slice = try {
     ignore(mapped.slice(99, 1))
     false
@@ -638,7 +644,7 @@ test "Native resources reject operations after close and wrong access mode" {
   }
   assert_eq(closed_map, true)
 
-  let listener = NativeTcpListener::bind("127.0.0.1", 0)
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
   @io.Close::close(listener)
   let closed_listener = try {
     ignore(listener.local_port())
@@ -653,24 +659,38 @@ test "Native resources reject operations after close and wrong access mode" {
 test "NativeOpenOptions and durability APIs cover resource paths" {
   ensure_native_test_dir()
   let path = native_test_dir + "/open-options.bin"
-  ignore(NativeOpenOptions::read())
-  ignore(NativeOpenOptions::write())
-  let writer = NativeFile::open(path, NativeOpenOptions::write_truncate())
+  ignore(@native.NativeOpenOptions::read())
+  ignore(@native.NativeOpenOptions::write())
+  let writer = @native.NativeFile::open(
+    path,
+    @native.NativeOpenOptions::write_truncate(),
+  )
   @io.Write::write_all(writer, [b'a', b'b'][:])
   writer.sync_data()
   writer.sync_all()
   @io.Close::close(writer)
 
-  let reader_writer = NativeFile::open(path, NativeOpenOptions::read_write())
+  let reader_writer = @native.NativeFile::open(
+    path,
+    @native.NativeOpenOptions::read_write(),
+  )
   ignore(@io.Seek::seek(reader_writer, @io.End(0L)))
   @io.Write::write_all(reader_writer, [b'c'][:])
   @io.Close::close(reader_writer)
 
-  let appended = NativeFile::open(path, NativeOpenOptions::write_append())
+  let appended = @native.NativeFile::open(
+    path,
+    @native.NativeOpenOptions::write_append(),
+  )
   @io.Write::write_all(appended, [b'd'][:])
   @io.Close::close(appended)
   let create_new = try {
-    ignore(NativeFile::open(path, NativeOpenOptions::write_create_new()))
+    ignore(
+      @native.NativeFile::open(
+        path,
+        @native.NativeOpenOptions::write_create_new(),
+      ),
+    )
     false
   } catch {
     _ => true
@@ -682,7 +702,7 @@ test "NativeOpenOptions and durability APIs cover resource paths" {
 test "NativeFile validates empty paths, modes, and closed durability" {
   assert_true(
     try {
-      ignore(NativeFile::open_read(""))
+      ignore(@native.NativeFile::open_read(""))
       false
     } catch {
       error => error.kind() == @io.InvalidInput
@@ -690,13 +710,15 @@ test "NativeFile validates empty paths, modes, and closed durability" {
   )
   assert_true(
     try {
-      ignore(NativeFile::open("unused", NativeOpenOptions::new()))
+      ignore(
+        @native.NativeFile::open("unused", @native.NativeOpenOptions::new()),
+      )
       false
     } catch {
       error => error.kind() == @io.InvalidInput
     },
   )
-  let file = NativeFile::open_read(native_test_dir + "/roundtrip.bin")
+  let file = @native.NativeFile::open_read(native_test_dir + "/roundtrip.bin")
   let dst = FixedArray::make(1, (0).to_byte())
   assert_true(
     try {
@@ -723,4 +745,159 @@ test "NativeFile validates empty paths, modes, and closed durability" {
       _ => true
     },
   )
+}
+
+///|
+test "empty vector entries do not consume the native I/O limit" {
+  ensure_native_test_dir()
+  let path = native_test_dir + "/vector-prefix.bin"
+  let writer = @native.NativeFile::create(path)
+  let sources = Array::make(64, @io.IoSlice::new(b"", 0, 0))
+  sources.push(@io.IoSlice::new(b"x", 0, 1))
+  let sent = @io.Write::write_vectored(writer, sources[:])
+  @io.Close::close(writer)
+  assert_eq(sent, 1)
+  let reader = @native.NativeFile::open_read(path)
+  let dst = FixedArray::make(1, b'-')
+  let parts = Array::make(64, @io.IoSliceMut::new(dst, 0, 0))
+  parts.push(@io.IoSliceMut::new(dst, 0, 1))
+  let received = @io.Read::read_vectored(reader, parts[:])
+  @io.Close::close(reader)
+  assert_eq(received, 1)
+  assert_eq(dst[0], b'x')
+}
+
+///|
+test "closed mapping never returns negative progress" {
+  ensure_native_test_dir()
+  let path = native_test_dir + "/closed-read.bin"
+  @fs.write_bytes_to_file(path, b"abc")
+  let file = @native.MappedBytes::open(path)
+  ignore(@io.Seek::seek(file, Start(1L)))
+  @io.Close::close(file)
+  assert_eq(file.remaining(), 0)
+  let closed = try {
+    ignore(@io.Read::read(file, FixedArray::make(1, b'-'), 0, 1))
+    false
+  } catch {
+    err => err.kind() == @io.Closed
+  }
+  assert_true(closed)
+  let seek_closed = try {
+    ignore(@io.Seek::seek(file, Start(0L)))
+    false
+  } catch {
+    err => err.kind() == @io.Closed
+  }
+  assert_true(seek_closed)
+  let position_closed = try {
+    ignore(@io.Seek::stream_position(file))
+    false
+  } catch {
+    err => err.kind() == @io.Closed
+  }
+  assert_true(position_closed)
+}
+
+///|
+test "IPv6 listeners report their numeric loopback address when available" {
+  let listener = @native.NativeTcpListener::bind("::1", 0) catch {
+    // Some hosts disable IPv6 on loopback.
+    _ => return
+  }
+  let address = listener.local_addr()
+  @io.Close::close(listener)
+  assert_eq(address.family, @native.SocketAddressFamily::Ipv6)
+  assert_eq(address.host, "::1")
+  assert_true(address.port > 0)
+}
+
+///|
+test "TCP writes after write shutdown return errors without terminating the process" {
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
+  let client = @native.NativeTcpStream::connect(
+    "127.0.0.1",
+    listener.local_port(),
+  )
+  let server = listener.accept()
+  client.shutdown_write()
+  let scalar_failed = try {
+    ignore(@io.Write::write(client, b"x", 0, 1))
+    false
+  } catch {
+    _ => true
+  }
+  let vectored_failed = try {
+    ignore(@io.Write::write_vectored(client, [@io.IoSlice::new(b"x", 0, 1)][:]))
+    false
+  } catch {
+    _ => true
+  }
+  @io.Close::close(client)
+  @io.Close::close(server)
+  @io.Close::close(listener)
+  assert_true(scalar_failed)
+  assert_true(vectored_failed)
+}
+
+///|
+test "mapped slices write directly to files and TCP without moving the cursor" {
+  ensure_native_test_dir()
+  let src = native_test_dir + "/mapped-source.bin"
+  let dst = native_test_dir + "/mapped-target.bin"
+  @fs.write_bytes_to_file(src, b"__payload__")
+  let parent = @native.MappedBytes::open(src)
+  let view = parent.slice(2, 7)
+  @io.Close::close(parent)
+  let file = @native.NativeFile::create(dst)
+  assert_eq(file.write_mapped(view, offset=1, len=4), 4)
+  let invalid = try {
+    ignore(file.write_mapped(view, offset=6, len=2))
+    false
+  } catch {
+    err => err.kind() == @io.InvalidInput
+  }
+  assert_true(invalid)
+  @io.Close::close(file)
+  assert_eq(@fs.read_file_to_bytes(dst), b"aylo")
+  let reader = @native.NativeFile::open_read(dst)
+  assert_true(
+    try {
+      ignore(reader.write_mapped(view))
+      false
+    } catch {
+      err => err.kind() == @io.InvalidInput
+    },
+  )
+  @io.Close::close(reader)
+  let listener = @native.NativeTcpListener::bind("127.0.0.1", 0)
+  let sender = @native.NativeTcpStream::connect(
+    "127.0.0.1",
+    listener.local_port(),
+  )
+  let receiver = listener.accept()
+  let mut sent = 0
+  while sent < view.len() {
+    let n = sender.write_mapped(view, offset=sent)
+    assert_true(n > 0)
+    sent += n
+  }
+  sender.shutdown_write()
+  assert_eq(@io.read_to_string(receiver), "payload")
+  assert_eq(@io.Seek::stream_position(view), 0L)
+  let storage = FixedArray::make(10, b'-')
+  assert_eq(@io.Read::read(view, storage, 1, 9), 7)
+  assert_eq(storage.unsafe_reinterpret_as_bytes(), b"-payload--")
+  @io.Close::close(view)
+  assert_true(
+    try {
+      ignore(sender.write_mapped(view, len=1))
+      false
+    } catch {
+      err => err.kind() == @io.Closed
+    },
+  )
+  @io.Close::close(sender)
+  @io.Close::close(receiver)
+  @io.Close::close(listener)
 }

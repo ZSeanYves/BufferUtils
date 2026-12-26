@@ -8,7 +8,8 @@ Releases.
 
 - MoonBit: latest formal/nightly toolchain installed by the CI run; record
   `moon version --all` in every validation and performance artifact.
-- Rust comparison: Rust 1.97.1 with locked `bytes` 1.12.1 and Tokio 1.53.1.
+- Run the Rust comparison with the [pinned toolchain](../bench/rust-reference/rust-toolchain.toml)
+  and [locked dependencies](../bench/rust-reference/Cargo.lock).
 
 The published package must support the current `moon.mod` and pass `moon doc`
 with the same toolchain policy used by the matching CI run.
@@ -22,7 +23,7 @@ candidate version.
 Run:
 
 ```bash
-scripts/prepublish_check 0.40.0-rc.2
+scripts/prepublish_check 0.40.0-rc.3
 ```
 
 The command covers formatting, generated interfaces, strict checks, tests,

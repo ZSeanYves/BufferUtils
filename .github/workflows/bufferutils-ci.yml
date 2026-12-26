@@ -18,7 +18,7 @@ jobs:
         os: [ubuntu-24.04, macos-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install latest MoonBit (Linux)
         if: runner.os == 'Linux'
@@ -75,7 +75,7 @@ jobs:
     name: critical contract checklist
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install latest MoonBit
         shell: bash
         run: |
@@ -104,7 +104,7 @@ jobs:
             compiler: scripts/clang-tsan
             options: halt_on_error=1
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install latest MoonBit
         shell: bash
         run: |
@@ -121,14 +121,14 @@ jobs:
         run: |
           moon update
           chmod +x scripts/ar scripts/clang-asan-ubsan scripts/clang-tsan
-          MOON_CC="$PWD/${{ matrix.compiler }}" moon test src/native \
+          MOON_CC="$PWD/${{ matrix.compiler }}" moon test src/buffer src/native src/async_io \
             --target native --release --deny-warn
 
   coverage:
     name: coverage 95 overall and 90 per package
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install latest MoonBit
         shell: bash
         run: |
@@ -158,7 +158,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install latest MoonBit
         shell: bash
         run: |
@@ -166,11 +166,12 @@ jobs:
           export MOONBIT_INSTALL_VERSION=nightly
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-      - name: Install Rust 1.97.1
+      - name: Install the pinned Rust comparison toolchain
         shell: bash
+        working-directory: bench/rust-reference
         run: |
-          rustup toolchain install 1.97.1 --profile minimal
-          rustup override set 1.97.1
+          rustup toolchain install --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Install unprivileged profiler fallback
         shell: bash
         run: |
@@ -445,7 +446,7 @@ jobs:
           cp -R "$profile_dir" .tmp/bufferutils-bench/profile
       - name: Upload benchmark evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ubuntu-x86_64-performance-evidence
           path: .tmp/bufferutils-bench

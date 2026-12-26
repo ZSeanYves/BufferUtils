@@ -4,10 +4,14 @@ BufferUtils is a pre-1.0 MoonBit library for shared immutable byte ranges,
 copy-on-write mutable buffers, and composable synchronous and asynchronous
 streaming I/O.
 
-The current source version is `0.40.0-rc.2`. The repository does not publish
+The current source version is `0.40.0-rc.3`. The repository does not publish
 packages, create tags, or create GitHub Releases automatically.
 
 ## Reading order
+
+Start with the [rc.3 audit](RC3.md) for local results, adoption limits and
+outstanding release checks. The [rc.2 audit](AUDIT_2026-12-26.md) records
+the earlier baseline.
 
 1. [Architecture and contracts](ARCHITECTURE.md) explains package boundaries,
    ownership semantics, copy boundaries, I/O behavior, native safety, naming,
@@ -16,8 +20,7 @@ packages, create tags, or create GitHub Releases automatically.
    the staged PR plan for reaching final release quality.
 3. [Performance evidence](PERFORMANCE.md) defines the benchmark method, the
    latest verified CI results, known causes, and the remaining limits.
-4. [Migration guide](MIGRATION.md) combines the 0.37-to-0.40 and rc.1-to-rc.2
-   source changes.
+4. [Migration guide](MIGRATION.md) covers 0.37 through 0.40.0-rc.3.
 5. [Release procedure](RELEASE.md) is the maintainer-only checklist for RC,
    consumer verification, and manual publication.
 6. [PR-05 public API review](API_REVIEW_PR05.md) records every intentional
@@ -32,8 +35,8 @@ packages, create tags, or create GitHub Releases automatically.
 - `moon.mod` is the module and version source of truth.
 - CI uses the latest MoonBit toolchain available at run time and records its
   identity in every validation and performance artifact.
-- The Rust comparison remains pinned to Rust 1.97.1, `bytes` 1.12.1, and
-  Tokio 1.53.1.
+- The Rust comparison uses the toolchain and locked dependencies in
+  [bench/rust-reference](../bench/rust-reference/).
 - Executable tests, sanitizer jobs, coverage reports, and performance
   artifacts take precedence over prose claims.
 

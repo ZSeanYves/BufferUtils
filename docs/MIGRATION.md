@@ -3,6 +3,41 @@
 0.40 is pre-1.0 and intentionally has no deprecation layer. The generated
 interfaces and the current README are authoritative for the final RC.
 
+## 0.40.0-rc.2 to 0.40.0-rc.3
+
+Remove the standalone `moonbitlang/async` dependency. Change its package
+imports to `moonbitlang/core/async` and the corresponding subpackages, including
+`fs` and `socket`. The adapters now implement traits for the Core runtime
+types. Qualify imported members in blackbox tests, including trait calls
+such as `@io.Read::read`.
+
+- Update explicit types for `copy`, both bidirectional copy functions,
+  `CopyProgress.bytes_copied`, `IoFailure.progress`, `IoError::progress`,
+  `add_progress` and the `io_error` progress argument to `Int64`. Use
+  `count.to_int64()` when adding a single read or write. Buffer lengths,
+  indexes and individual read/write counts remain `Int32`.
+- `Read::take_remaining_shared`, `AsyncRead::try_read_shared` and both
+  `write_shared` trait methods have defaults. A shared reader returning
+  `None` must leave its input untouched. A successful async handoff returns
+  up to the requested size, with an empty range indicating EOF for a
+  positive request. A shared sink may retain the range. Plain writes must
+  release their borrow before returning.
+- `AsyncMemoryReader.data` and the duplex queue now hold `SharedBytes`.
+  Use constructors and `read_shared` or `to_shared_bytes` for ownership
+  transfer. Core bytes supplied to `SharedBytes::from_bytes` must stay
+  immutable, including any underlying array reinterpreted by unsafe code.
+
+- `BytesMut` writable callbacks edit temporary storage. Use their returned
+  result after the call and avoid resizing the receiver inside the callback.
+- `BufReader::into_shared_parts` and `BufWriter::into_parts` transfer the
+  buffered data and reset the wrapper. Async extraction returns a snapshot.
+- `async_io::copy` now flushes at EOF, so handle a possible flush error.
+  Cancellation can stop a buffered flush between short writes. Retry the
+  same wrapper to drain the remaining tail.
+- Async file opens now use structured I/O errors. `copy_file` requires
+  regular files and rejects a destination referring to its source. It can
+  stream files over 2 GiB. Failure or cancellation can leave a partial file.
+
 ## 0.37 to 0.40
 
 ### Fixed-array construction

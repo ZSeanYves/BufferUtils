@@ -2,17 +2,16 @@
 /// A generic buffered reader over any `Read` implementation.
 struct BufReader[R] {
   inner : R
-  buffer : FixedArray[Byte]
-  mut position : Int
-  mut end : Int
-  mut eof : Bool
+  mut buffer : FixedArray[Byte]
+  mut position : Int32
+  mut end : Int32
 }
 
 ///|
 /// Create a buffered reader with a positive capacity.
 pub fn[R] BufReader::new(
   inner : R,
-  capacity? : Int = 8192,
+  capacity~ : Int32 = 8192,
 ) -> BufReader[R] raise IoError {
   if capacity <= 0 {
     raise io_error(
@@ -26,17 +25,16 @@ pub fn[R] BufReader::new(
     buffer: FixedArray::make(capacity, (0).to_byte()),
     position: 0,
     end: 0,
-    eof: false,
   }
 }
 
 ///|
-pub fn[R] BufReader::capacity(self : BufReader[R]) -> Int {
+pub fn[R] BufReader::capacity(self : BufReader[R]) -> Int32 {
   self.buffer.length()
 }
 
 ///|
-pub fn[R] BufReader::buffered_len(self : BufReader[R]) -> Int {
+pub fn[R] BufReader::buffered_len(self : BufReader[R]) -> Int32 {
   self.end - self.position
 }
 
@@ -50,7 +48,7 @@ pub fn[R] BufReader::buffer(self : BufReader[R]) -> ArrayView[Byte] {
 /// Ensure up to `count` bytes are buffered and return the available prefix.
 pub fn[R : Read] BufReader::peek(
   self : BufReader[R],
-  count : Int,
+  count : Int32,
 ) -> ArrayView[Byte] raise IoError {
   if count < 0 {
     raise io_error(
@@ -60,7 +58,7 @@ pub fn[R : Read] BufReader::peek(
     )
   }
   let available = BufRead::fill_buf(self)
-  available[0:Int::min(count, available.length())]
+  available[0:Int32::min(count, available.length())]
 }
 
 ///|
@@ -109,7 +107,7 @@ pub impl[R : Read] Read for BufReader[R] with fn read(self, dst, offset, length)
   }
   let resident = self.end - self.position
   if resident > 0 {
-    let count = Int::min(length, resident)
+    let count = Int32::min(length, resident)
     FixedArray::unsafe_blit(dst, offset, self.buffer, self.position, count)
     self.position += count
     return count
@@ -117,11 +115,10 @@ pub impl[R : Read] Read for BufReader[R] with fn read(self, dst, offset, length)
   if length >= self.buffer.length() {
     let count = Read::read(self.inner, dst, offset, length)
     validate_progress("BufReader::read", count, length)
-    self.eof = count == 0
     return count
   }
   let available = BufRead::fill_buf(self)
-  let count = Int::min(length, available.length())
+  let count = Int32::min(length, available.length())
   FixedArray::unsafe_blit(dst, offset, self.buffer, self.position, count)
   self.position += count
   count
@@ -132,15 +129,11 @@ pub impl[R : Read] BufRead for BufReader[R] with fn fill_buf(self) {
   if self.buffered_len() > 0 {
     return self.buffer[self.position:self.end]
   }
-  if self.eof {
-    return self.buffer[0:0]
-  }
   self.position = 0
   self.end = 0
   let count = Read::read_fixed(self.inner, self.buffer, 0, self.buffer.length())
   validate_progress("BufReader::fill_buf", count, self.buffer.length())
   self.end = count
-  self.eof = count == 0
   self.buffer[0:count]
 }
 
@@ -173,7 +166,6 @@ pub impl[R : Seek] Seek for BufReader[R] with fn seek(self, from) {
   let position = Seek::seek(self.inner, adjusted)
   self.position = 0
   self.end = 0
-  self.eof = false
   position
 }
 
@@ -200,12 +192,14 @@ pub fn[R] BufReader::into_parts(self : BufReader[R]) -> (R, Bytes) {
 pub fn[R] BufReader::into_shared_parts(
   self : BufReader[R],
 ) -> (R, @buffer.SharedBytes) raise @buffer.BufferError {
-  (
-    self.inner,
-    @buffer.SharedBytes::unsafe_adopt_fixed_array(
-      self.buffer,
-      self.position,
-      self.end,
-    ),
+  let unread = @buffer.SharedBytes::unsafe_adopt_fixed_array(
+    self.buffer,
+    self.position,
+    self.end,
   )
+  // MoonBit aliases can still call read after the transfer.
+  self.buffer = FixedArray::make(self.capacity(), b'\x00')
+  self.position = 0
+  self.end = 0
+  (self.inner, unread)
 }
