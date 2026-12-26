@@ -21,6 +21,51 @@ See the [December 2026 audit](AUDIT_2026-12-26.md) for the local macOS arm64
 comparison with these versions. The committed baseline remains specific to
 Ubuntu x86-64.
 
+## Async copy allocation study
+
+The [previous Linux run](https://github.com/ZSeanYves/BufferUtils/actions/runs/51949521282/job/160618076402)
+at `cf05caa` passed the ratio gate. The 1 KiB and 1 MiB ordinary copy ratios
+were 11.26 and 2.20. The Callgrind profile attributed about 34% of the
+instructions to object destruction and scanning across both sizes.
+
+Like [Tokio's copy loop](https://docs.rs/tokio/latest/src/tokio/io/util/copy.rs.html),
+the [MoonBit loop](../src/async_io/ops.mbt) keeps progress across suspensions.
+One private record holds both endpoints, the total and any scratch buffer.
+Each path reuses a write closure. A short write resumes with the outstanding
+suffix before the next cancellation check. The reader can still suspend and
+be cancelled. A shared source can switch to the scratch path without losing
+the committed count.
+
+On Apple M4 with MoonBit nightly `c15c49a0e`, an instrumented copy of the
+generated release C counted calls to `moonbit_malloc` by allocation site.
+With 16,384 inputs of 1 KiB and 64 of 1 MiB per sample, 10 warmups and 30
+samples, the ordinary ready stream transferred 983,040 nonempty chunks.
+Recurring allocations per chunk fell from 13 to 9 and requested object bytes
+from 824 to 288. These counts exclude object headers, backing arrays, setup
+and EOF. Four allocations per chunk still belong to cancellation protection.
+
+Uninstrumented release binaries were run in alternating order for three
+batches per version on the same machine. Each cell below is the median of
+the batch medians in milliseconds. Compare within rows only.
+
+| Work per sample | cf05caa | Optimized |
+| --- | ---: | ---: |
+| Ordinary copy, 655,360 inputs of 1 KiB | 104.03 | 61.58 |
+| Ordinary copy, 640 inputs of 1 MiB | 26.97 | 21.79 |
+| Shared memory, 65,536 chunks of 1 KiB | 12.55 | 5.38 |
+| Shared memory, 65,536 chunks of 8 KiB | 12.69 | 5.49 |
+| Duplex, 4 × 1 MiB, capacity 257 bytes | 151.56 | 144.78 |
+| Duplex, 4 × 1 MiB, capacity 8,192 bytes | 45.41 | 39.76 |
+
+Only the ordinary rows use the Rust comparison fixture. The local shared
+and duplex probes checked backing identity and length, with an offset of 7
+for duplex. A separate [borrowed C FFI](https://docs.moonbitlang.com/en/latest/language/ffi.html)
+trial replaced the buffered writer's checked blit with `memmove`. At 16,
+64 and 1,024 bytes per write it saved 1.6–3.4% in this test. The library
+keeps Core's checked operation. Borrowed duplex writes use
+`BytesView::to_fixedarray` to create an independent queue entry even when
+the range spans the source.
+
 ## Historical CI result with Rust 1.97.1, `bytes` 1.12.1 and Tokio 1.53.1
 
 The complete final run was [31311385990](https://github.com/ZSeanYves/BufferUtils/actions/runs/31311385990).

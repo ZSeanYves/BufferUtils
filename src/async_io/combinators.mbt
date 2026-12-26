@@ -104,6 +104,26 @@ pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn re
 }
 
 ///|
+pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn try_read_shared(
+  self,
+  max_len~,
+) {
+  if max_len < 0 {
+    raise @syncio.io_error(@syncio.InvalidInput, "AsyncChain::read")
+  }
+  if max_len == 0 {
+    return Some(empty_chunk)
+  }
+  if !self.first_done {
+    match AsyncRead::try_read_shared(self.first, max_len~) {
+      Some(chunk) if chunk.is_empty() => self.first_done = true
+      result => return result
+    }
+  }
+  AsyncRead::try_read_shared(self.second, max_len~)
+}
+
+///|
 /// Limit an asynchronous reader to a fixed byte count.
 pub struct AsyncTake[R] {
   inner : R
@@ -139,14 +159,32 @@ pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn read(
   if self.remaining == 0L || max_len == 0 {
     return 0
   }
-  let limited = if self.remaining < max_len.to_int64() {
-    self.remaining.to_int()
-  } else {
-    max_len
-  }
+  let limited = Int64::min(self.remaining, max_len.to_int64()).to_int()
   let count = read_checked(self.inner, destination, offset, limited)
   self.remaining -= count.to_int64()
   count
+}
+
+///|
+pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn try_read_shared(
+  self,
+  max_len~,
+) {
+  if max_len < 0 {
+    raise @syncio.io_error(@syncio.InvalidInput, "AsyncTake::read")
+  }
+  let limited = Int64::min(self.remaining, max_len.to_int64()).to_int()
+  if limited == 0 {
+    return Some(empty_chunk)
+  }
+  let result = AsyncRead::try_read_shared(self.inner, max_len=limited)
+  if result is Some(chunk) {
+    if chunk.len() > limited {
+      raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
+    }
+    self.remaining -= chunk.len().to_int64()
+  }
+  result
 }
 
 ///|

@@ -150,6 +150,11 @@ pub impl AsyncClose for AsyncMemoryWriter with fn is_closed(self) {
 }
 
 ///|
+/// Reuse an empty backing when a queue drains. Retaining a zero-length suffix
+/// of the last chunk would keep its whole payload alive.
+let empty_chunk : @buffer.SharedBytes = @buffer.SharedBytes::new()
+
+///|
 /// One endpoint of a bounded in-memory full-duplex byte stream.
 pub struct AsyncDuplexStream {
   incoming : @aqueue.Queue[@buffer.SharedBytes]
@@ -179,7 +184,7 @@ pub fn duplex(
       incoming: right_to_left,
       outgoing: left_to_right,
       capacity,
-      pending: @buffer.SharedBytes::new(),
+      pending: empty_chunk,
       read_closed: false,
       write_closed: false,
     },
@@ -187,7 +192,7 @@ pub fn duplex(
       incoming: left_to_right,
       outgoing: right_to_left,
       capacity,
-      pending: @buffer.SharedBytes::new(),
+      pending: empty_chunk,
       read_closed: false,
       write_closed: false,
     },
@@ -229,20 +234,20 @@ pub async fn AsyncDuplexStream::read_shared(
     raise @syncio.io_error(@syncio.InvalidInput, "async duplex read")
   }
   if max_len == 0 || self.read_closed {
-    return @buffer.SharedBytes::new()
+    return empty_chunk
   }
   if self.pending.is_empty() {
     self.pending = self.incoming.get() catch {
       @aqueue.QueueAlreadyClosed => {
         self.read_closed = true
-        return @buffer.SharedBytes::new()
+        return empty_chunk
       }
       error => raise error
     }
   }
   let chunk = self.pending
   if chunk.len() <= max_len {
-    self.pending = @buffer.SharedBytes::new()
+    self.pending = empty_chunk
     return chunk
   }
   self.pending = chunk.suffix(max_len)
@@ -268,8 +273,7 @@ pub impl AsyncWrite for AsyncDuplexStream with fn write(
   let count = Int32::min(len, self.capacity)
   // Full BytesView::to_owned() may return the input. A producer such as
   // copy() can reuse that array as soon as this write completes.
-  let queued = FixedArray::make(count, b'\x00')
-  queued.blit_from_bytes(0, source, offset, count)
+  let queued = source[offset:offset + count].to_fixedarray()
   self.enqueue(@buffer.SharedBytes::unsafe_adopt_fixed_array(queued, 0, count))
 }
 

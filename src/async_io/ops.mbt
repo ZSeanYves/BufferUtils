@@ -26,6 +26,20 @@ pub async fn[R : AsyncRead, W : AsyncWrite] copy(
 }
 
 ///|
+/// Keep the stream handles and cumulative progress in one object per copy.
+/// Each async continuation then retains one reference to this state.
+priv struct CopyState[R, W] {
+  reader : R
+  writer : W
+  buffer_size : Int32
+  mut total : Int64
+  // Scratch storage is allocated only on entry to copy_buffered.
+  mut data : FixedArray[Byte]
+  mut count : Int32
+  on_progress : ((CopyProgress) -> Unit)?
+}
+
+///|
 async fn[R : AsyncRead, W : AsyncWrite] copy_chunks(
   reader : R,
   writer : W,
@@ -33,71 +47,113 @@ async fn[R : AsyncRead, W : AsyncWrite] copy_chunks(
   first? : @buffer.SharedBytes,
   on_progress? : (CopyProgress) -> Unit,
 ) -> Int64 {
-  let mut total = 0L
+  let state : CopyState[R, W] = {
+    reader,
+    writer,
+    buffer_size,
+    total: 0L,
+    data: [],
+    count: 0,
+    on_progress,
+  }
   try {
-    // Only allocate scratch storage when the source cannot hand off ranges.
-    let mut next = first
-    while next is Some(chunk) {
-      if chunk.is_empty() {
-        return total
-      }
-      if chunk.len() > buffer_size {
-        raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
-      }
-      @async.protect_from_cancel(() => {
-        drain_shared(writer, chunk, cancel_between_writes=false)
-      })
-      total += chunk.len().to_int64()
-      if @async.is_being_cancelled() {
-        @async.pause()
-      }
-      next = AsyncRead::try_read_shared(reader, max_len=buffer_size)
-    }
-    let buffer = FixedArray::make(buffer_size, b'\x00')
-    let bytes = buffer.unsafe_reinterpret_as_bytes()
-    // Only one write is in flight. Reuse its closure as well as its storage.
-    let mut count = 0
-    let write_chunk = async fn() {
-      AsyncWrite::write(writer, bytes, offset=0, len=count)
-    }
-    while true {
-      // Keep the ready path in this coroutine. An async helper for each
-      // read and cancellation check adds two continuations per chunk.
-      count = checked_read_count(
-        AsyncRead::read(reader, buffer, offset=0, max_len=buffer_size),
-        buffer_size,
-      )
-      if count == 0 {
-        break
-      }
-      let written = @async.protect_from_cancel(write_chunk)
-      check_write_progress(written, count, 0)
-      total += written.to_int64()
-      if written < count {
-        // Finish the consumed chunk before observing cancellation. The outer
-        // error handler already accounts for the prefix committed above.
-        @async.protect_from_cancel(() => {
-          AsyncWrite::write_all(
-            writer,
-            bytes,
-            offset=written,
-            len=count - written,
-          )
-        })
-        total += (count - written).to_int64()
-      }
-      if on_progress is Some(report) {
-        report({ bytes_copied: total, })
-      }
-      if @async.is_being_cancelled() {
-        @async.pause()
-      }
+    match first {
+      Some(chunk) => state.copy_shared(chunk)
+      None => state.copy_buffered()
     }
   } catch {
-    @syncio.IoError::Io(_) as err => raise err.add_progress(total)
+    @syncio.IoError::Io(_) as err => raise err.add_progress(state.total)
     err => raise err
   }
-  total
+  state.total
+}
+
+///|
+async fn[R : AsyncRead, W : AsyncWrite] CopyState::copy_shared(
+  self : CopyState[R, W],
+  first : @buffer.SharedBytes,
+) -> Unit {
+  // Reuse the closure and replace the range only after its write returns.
+  let mut chunk = first
+  let write_chunk = async fn() { AsyncWrite::write_shared(self.writer, chunk) }
+  while !chunk.is_empty() {
+    if chunk.len() > self.buffer_size {
+      raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
+    }
+    let written = checked_shared_progress(
+      @async.protect_from_cancel(write_chunk),
+      chunk.len(),
+    )
+    self.total += written.to_int64()
+    if written < chunk.len() {
+      // No cancellation point until the whole consumed chunk is committed.
+      chunk = chunk.suffix(written)
+      continue
+    }
+    if @async.is_being_cancelled() {
+      @async.pause()
+    }
+    guard AsyncRead::try_read_shared(self.reader, max_len=self.buffer_size)
+      is Some(next) else {
+      return self.copy_buffered()
+    }
+    chunk = next
+  }
+}
+
+///|
+async fn[R : AsyncRead, W : AsyncWrite] CopyState::copy_buffered(
+  self : CopyState[R, W],
+) -> Unit {
+  self.data = FixedArray::make(self.buffer_size, b'\x00')
+  let write_chunk = async fn() {
+    AsyncWrite::write(
+      self.writer,
+      self.data.unsafe_reinterpret_as_bytes(),
+      offset=0,
+      len=self.count,
+    )
+  }
+  while true {
+    // Both full and short writes reach this boundary before the next read.
+    if self.count > 0 {
+      if self.on_progress is Some(report) {
+        report({ bytes_copied: self.total, })
+      }
+      if @async.is_being_cancelled() {
+        break
+      }
+    }
+    self.count = checked_read_count(
+      AsyncRead::read(
+        self.reader,
+        self.data,
+        offset=0,
+        max_len=self.buffer_size,
+      ),
+      self.buffer_size,
+    )
+    if self.count == 0 {
+      return
+    }
+    let written = @async.protect_from_cancel(write_chunk)
+    check_write_progress(written, self.count, 0)
+    self.total += written.to_int64()
+    // Keep the full-write path out of the retry coroutine.
+    if written == self.count {
+      continue
+    }
+    @async.protect_from_cancel(() => {
+      AsyncWrite::write_all(
+        self.writer,
+        self.data.unsafe_reinterpret_as_bytes(),
+        offset=written,
+        len=self.count - written,
+      )
+    })
+    self.total += (self.count - written).to_int64()
+  }
+  @async.pause()
 }
 
 ///|

@@ -107,6 +107,9 @@ impl AsyncWrite for SharedWriteCancelWriter with fn write(
     @async.pause()
     return count
   }
+  // A cancellation requested during the first write is already pending here.
+  // Copy must let this write suspend and finish before leaving the chunk.
+  @async.pause()
   let count = len
   for i in 0..<count {
     self.output.push(source[offset + i])
@@ -199,6 +202,93 @@ async test "copy switches to scratch after a shared prefix and rejects over-repo
   source.prefix = Some(prefix)
   assert_eq(@async_io.copy(source, sink, buffer_size=3), 8L)
   assert_eq(sink.to_bytes(), b"abcdefgh")
+}
+
+///|
+async test "take over a chain shares adjacent slices and leaves the unread suffix" {
+  let bytes = b"_abcdefghij_"
+  let left = @async_io.AsyncMemoryReader::new(bytes[1:4])
+  let right = @async_io.AsyncMemoryReader::new(bytes[4:11])
+  let chain = @async_io.AsyncChain::new(left, right)
+  let take = @async_io.AsyncTake::new(chain, 8L)
+  assert_true(
+    @async_io.AsyncRead::try_read_shared(chain, max_len=0) is Some(v) &&
+    v.is_empty(),
+  )
+  let sink = @async_io.AsyncMemoryWriter::new()
+  assert_eq(@async_io.copy(take, sink, buffer_size=2), 8L)
+  let saved = sink.to_shared_bytes()
+  assert_true(physical_equal(saved.as_bytes_view().data(), bytes))
+  assert_eq(saved.as_bytes_view().start_offset(), 1)
+  assert_eq(saved.to_bytes(), b"abcdefgh")
+  assert_eq(take.remaining(), 0L)
+  assert_eq(@async_io.read_to_end(chain), b"ij")
+}
+
+///|
+async test "take over a chain resumes plain reads after a shared prefix" {
+  let first = @async_io.AsyncMemoryReader::new(b"abc")
+  let second : TestDuplex = { incoming: b"defgh", position: 0, outgoing: [], }
+  let chain = @async_io.AsyncChain::new(first, second)
+  let take = @async_io.AsyncTake::new(chain, 6L)
+  let sink : SharedPartialThenZeroWriter = { output: [], limit: 5, }
+  let progress = @async_io.copy(take, sink, buffer_size=4) catch {
+    @syncio.IoError::Io(failure) => {
+      assert_eq(failure.kind, @syncio.WriteZero)
+      failure.progress
+    }
+    err => raise err
+  }
+  assert_eq(progress, 5L)
+  assert_eq(Bytes::from_array(sink.output), b"abcde")
+  assert_eq(take.remaining(), 0L)
+  assert_eq(@async_io.read_to_end(chain), b"gh")
+}
+
+///|
+async fn[R : AsyncRead] check_negative_shared_read(reader : R) -> Unit {
+  let rejected = try {
+    ignore(@async_io.AsyncRead::try_read_shared(reader, max_len=-1))
+    false
+  } catch {
+    err => async_error_has_kind(err, @syncio.InvalidInput)
+  }
+  assert_true(rejected)
+}
+
+///|
+async test "invalid shared requests leave both plain and shared readers untouched" {
+  let first : TestDuplex = { incoming: b"abc", position: 0, outgoing: [], }
+  let second = @async_io.AsyncMemoryReader::new(b"def")
+  let chain = @async_io.AsyncChain::new(first, second)
+  let take = @async_io.AsyncTake::new(chain, 5L)
+  check_negative_shared_read(take)
+  check_negative_shared_read(chain)
+  check_negative_shared_read(second)
+  assert_true(@async_io.AsyncRead::try_read_shared(take, max_len=1) is None)
+  assert_eq(take.remaining(), 5L)
+  let sink = @async_io.AsyncMemoryWriter::new()
+  assert_eq(@async_io.copy(take, sink, buffer_size=2), 5L)
+  assert_eq(sink.to_bytes(), b"abcde")
+  assert_eq(@async_io.read_to_end(chain), b"f")
+}
+
+///|
+async test "shared take rejects oversized ranges before decrementing its limit" {
+  let prefix = @buffer.SharedBytes::from_bytes(b"abc")
+  let reader : HybridReader = {
+    prefix: Some(prefix),
+    tail: @async_io.AsyncMemoryReader::new(b""),
+  }
+  let take = @async_io.AsyncTake::new(reader, 2L)
+  let rejected = try {
+    ignore(@async_io.AsyncRead::try_read_shared(take, max_len=8))
+    false
+  } catch {
+    err => async_error_has_kind(err, @syncio.ContractViolation)
+  }
+  assert_true(rejected)
+  assert_eq(take.remaining(), 2L)
 }
 
 ///|
@@ -337,6 +427,55 @@ async test "copy counts both complete chunks and the failing chunk's prefix" {
 }
 
 ///|
+suberror SinkFailure {
+  StoppedWriting
+  FailedFlush
+}
+
+///|
+struct CustomErrorWriter {}
+
+///|
+impl AsyncWrite for CustomErrorWriter with fn write(
+  _self,
+  _bytes,
+  offset~,
+  len~,
+) {
+  if offset != 0 {
+    raise StoppedWriting
+  }
+  Int32::min(1, len)
+}
+
+///|
+impl AsyncWrite for CustomErrorWriter with fn flush(_self) {
+  raise FailedFlush
+}
+
+///|
+async test "copy preserves custom writer errors on retry and flush" {
+  let writer = CustomErrorWriter::{ }
+  let plain : TestDuplex = { incoming: b"ab", position: 0, outgoing: [], }
+  let retry_failed = try {
+    ignore(@async_io.copy(plain, writer))
+    false
+  } catch {
+    StoppedWriting => true
+    err => raise err
+  }
+  assert_true(retry_failed)
+  let flush_failed = try {
+    ignore(@async_io.copy(@async_io.AsyncMemoryReader::new(b"x"), writer))
+    false
+  } catch {
+    FailedFlush => true
+    err => raise err
+  }
+  assert_true(flush_failed)
+}
+
+///|
 async test "async shared read cancellation occurs after completed chunk" {
   let reader : SharedReadCancelReader = { calls: 0, }
   let cancelled = Ref(false)
@@ -460,6 +599,7 @@ async test "copy and duplex preserve a sliced backing through short shared write
 ///|
 async test "duplex copies borrowed bytes and retains immutable ranges" {
   let (outgoing, incoming) = @async_io.duplex(capacity=3)
+  assert_eq(@async_io.write_shared(outgoing, @buffer.SharedBytes::new()), 0)
   let scratch = FixedArray::make(3, b'a')
   @async_io.write_all(outgoing, scratch.unsafe_reinterpret_as_bytes())
   scratch[1] = b'b'
