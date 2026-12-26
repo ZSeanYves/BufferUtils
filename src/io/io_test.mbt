@@ -393,6 +393,19 @@ test "BufWriter coalesces small writes and bypasses large writes" {
 }
 
 ///|
+test "BufWriter drains a full buffer before a capacity-sized short write" {
+  let sink = @io.MemoryWriter::new(max_chunk=2)
+  let writer = @io.BufWriter::new(sink, capacity=4)
+  assert_eq(@io.Write::write(writer, b"ab", 0, 2), 2)
+  assert_eq(@io.Write::write(writer, b"cd", 0, 2), 2)
+  assert_eq(writer.buffered_len(), 4)
+  assert_eq(sink.to_bytes(), b"")
+  assert_eq(@io.Write::write(writer, b"_efgh_", 1, 4), 2)
+  assert_eq(writer.buffered_len(), 0)
+  assert_eq(sink.to_bytes(), b"abcdef")
+}
+
+///|
 test "BufWriter preserves unwritten tail after a later short-write error" {
   let sink : FailingWriter = { data: [], remaining_before_error: 1, }
   let writer = @io.BufWriter::new(sink, capacity=4)

@@ -133,24 +133,13 @@ pub impl[W : Write] Write for BufWriter[W] with fn write(
   if length == 0 {
     return 0
   }
-  if self.end == self.start && length >= self.capacity {
+  if length > self.capacity - self.end && self.start < self.end {
+    self.flush_pending()
+  }
+  if length >= self.capacity {
     let count = Write::write(self.inner, src, offset, length)
     validate_progress("BufWriter::write", count, length)
     return count
-  }
-  let tail_capacity = self.capacity - self.end
-  if length <= tail_capacity {
-    self.buffer.blit_from_bytes(self.end, src, offset, length)
-    self.end += length
-    return length
-  }
-  if self.end > self.start {
-    self.flush_pending()
-    if length >= self.capacity {
-      let count = Write::write(self.inner, src, offset, length)
-      validate_progress("BufWriter::write", count, length)
-      return count
-    }
   }
   self.buffer.blit_from_bytes(self.end, src, offset, length)
   self.end += length

@@ -44,27 +44,48 @@ async fn[R : AsyncRead, W : AsyncWrite] copy_chunks(
       if chunk.len() > buffer_size {
         raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
       }
-      @async.protect_from_cancel(() => write_all_shared(writer, chunk))
+      @async.protect_from_cancel(() => {
+        drain_shared(writer, chunk, cancel_between_writes=false)
+      })
       total += chunk.len().to_int64()
-      check_cancellation()
+      if @async.is_being_cancelled() {
+        @async.pause()
+      }
       next = AsyncRead::try_read_shared(reader, max_len=buffer_size)
     }
     let buffer = FixedArray::make(buffer_size, b'\x00')
     let bytes = buffer.unsafe_reinterpret_as_bytes()
+    // Only one write is in flight. Reuse its closure as well as its storage.
+    let mut count = 0
+    let write_chunk = async fn() {
+      AsyncWrite::write(writer, bytes, offset=0, len=count)
+    }
     while true {
       // Keep the ready path in this coroutine. An async helper for each
       // read and cancellation check adds two continuations per chunk.
-      let count = checked_read_count(
+      count = checked_read_count(
         AsyncRead::read(reader, buffer, offset=0, max_len=buffer_size),
         buffer_size,
       )
       if count == 0 {
         break
       }
-      @async.protect_from_cancel(() => {
-        AsyncWrite::write_all(writer, bytes, len=count)
-      })
-      total += count.to_int64()
+      let written = @async.protect_from_cancel(write_chunk)
+      check_write_progress(written, count, 0)
+      total += written.to_int64()
+      if written < count {
+        // Finish the consumed chunk before observing cancellation. The outer
+        // error handler already accounts for the prefix committed above.
+        @async.protect_from_cancel(() => {
+          AsyncWrite::write_all(
+            writer,
+            bytes,
+            offset=written,
+            len=count - written,
+          )
+        })
+        total += (count - written).to_int64()
+      }
       if on_progress is Some(report) {
         report({ bytes_copied: total, })
       }

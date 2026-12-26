@@ -69,7 +69,7 @@ struct SharedWriteCancelWriter {
 ///|
 struct SharedPartialThenZeroWriter {
   output : Array[Byte]
-  mut calls : Int32
+  limit : Int32
 }
 
 ///|
@@ -79,11 +79,7 @@ impl AsyncWrite for SharedPartialThenZeroWriter with fn write(
   offset~,
   len~,
 ) {
-  if self.calls > 0 {
-    return 0
-  }
-  self.calls += 1
-  let count = Int32::min(2, len)
+  let count = Int32::min(self.limit - self.output.length(), len)
   for i in 0..<count {
     self.output.push(source[offset + i])
   }
@@ -301,7 +297,7 @@ async test "async shared write reports cumulative failure progress" {
   assert_eq(progress, 2)
   assert_eq(Bytes::from_array(partial.output), b"ab")
 
-  let zero : SharedPartialThenZeroWriter = { output: [], calls: 0, }
+  let zero : SharedPartialThenZeroWriter = { output: [], limit: 2, }
   let zero_progress = try {
     @async_io.write_all_shared(zero, source)
     -1L
@@ -311,6 +307,33 @@ async test "async shared write reports cumulative failure progress" {
   }
   assert_eq(zero_progress, 2)
   assert_eq(Bytes::from_array(zero.output), b"ab")
+}
+
+///|
+async fn[R : AsyncRead] check_stalled_copy(reader : R) -> Unit {
+  let sink : SharedPartialThenZeroWriter = { output: [], limit: 6, }
+  try {
+    ignore(@async_io.copy(reader, sink, buffer_size=4))
+    fail("copy should report the stalled writer")
+  } catch {
+    @syncio.IoError::Io(failure) => {
+      assert_eq(failure.kind, @syncio.WriteZero)
+      assert_eq(failure.progress, 6L)
+    }
+    err => raise err
+  }
+  assert_eq(Bytes::from_array(sink.output), b"abcdef")
+  assert_eq(@async_io.read_to_end(reader), b"ij")
+}
+
+///|
+async test "copy counts both complete chunks and the failing chunk's prefix" {
+  check_stalled_copy(@async_io.AsyncMemoryReader::new(b"_abcdefghij_"[1:11]))
+  check_stalled_copy(TestDuplex::{
+    incoming: b"abcdefghij",
+    position: 0,
+    outgoing: [],
+  })
 }
 
 ///|
@@ -355,9 +378,8 @@ async test "async shared write cancellation preserves committed short write" {
 }
 
 ///|
-async test "copy observes cancellation after finishing the current chunk" {
+async fn[R : AsyncRead] check_copy_cancellation(reader : R) -> Unit {
   let writer : SharedWriteCancelWriter = { output: [], calls: 0, }
-  let reader = @async_io.AsyncMemoryReader::new(b"abcdefgh")
   @async.with_task_group(group => {
     let task = group.spawn(() => @async_io.copy(reader, writer, buffer_size=4))
     @async.pause()
@@ -371,6 +393,16 @@ async test "copy observes cancellation after finishing the current chunk" {
   })
   assert_eq(Bytes::from_array(writer.output), b"abcd")
   assert_eq(@async_io.read_to_end(reader), b"efgh")
+}
+
+///|
+async test "copy observes cancellation after finishing the current chunk" {
+  check_copy_cancellation(@async_io.AsyncMemoryReader::new(b"abcdefgh"))
+  check_copy_cancellation(TestDuplex::{
+    incoming: b"abcdefgh",
+    position: 0,
+    outgoing: [],
+  })
 }
 
 ///|

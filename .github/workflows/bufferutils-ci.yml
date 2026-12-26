@@ -119,9 +119,11 @@ jobs:
           UBSAN_OPTIONS: ${{ matrix.options }}
           TSAN_OPTIONS: ${{ matrix.options }}
         run: |
+          moon version --all
+          clang --version
           moon update
           chmod +x scripts/ar scripts/clang-asan-ubsan scripts/clang-tsan
-          MOON_CC="$PWD/${{ matrix.compiler }}" moon test src/buffer src/native src/async_io \
+          MOON_CC="$PWD/${{ matrix.compiler }}" moon test src/buffer src/io src/native src/async_io \
             --target native --release --deny-warn
 
   coverage:

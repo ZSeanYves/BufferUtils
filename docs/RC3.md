@@ -1,8 +1,31 @@
 # BufferUtils 0.40.0-rc.3 采用评估
 
-2026-12-26，基于 `b3fb0b4` 的本地候选源码。本文接续 [rc.2 审计](AUDIT_2026-12-26.md)。
+2026-12-26，首轮候选提交为 `a408d00`。本文接续 [rc.2 审计](AUDIT_2026-12-26.md)。
 
-**推荐用于共享字节、协议解析和同步流。** macOS 与 Linux ARM64 上的异步和原生路径可以进入项目试用。对频繁小块异步复制、要求内核零拷贝或需要 Windows 运行保证的项目，仍建议先验证目标负载。当前证据不足以支持全面替代 Rust 的结论。
+## 发布阻塞
+
+[首轮 CI](https://github.com/ZSeanYves/BufferUtils/actions/runs/51947368091) 的 Ubuntu、macOS、Windows 常规验证、覆盖率和关键契约通过。Linux 原生消毒器在 MoonBit nightly `c15c49a0e` 上失败，保留两项检查作为发布门槛。
+
+- [ASan + UBSan](https://github.com/ZSeanYves/BufferUtils/actions/runs/51947368091/job/160611256016) 在 `runtime/thread_pool.c:293` 报告以不兼容的函数指针调用 `fs.c` 中的 `access_job_worker`。
+- [TSan](https://github.com/ZSeanYves/BufferUtils/actions/runs/51947368091/job/160611256301) 报告 `worker_loop` 读取任务编号与 `moonbit_rt_wake_worker` 写入之间存在数据竞争。仅凭这份报告无法判定实际数据损坏。
+
+在 Ubuntu ARM64 的独立 native 包中只导入 `moonbitlang/core/async` 和 `moonbitlang/core/async/fs`，分别用 Clang 的函数类型检查和线程消毒器复现了两项诊断。最小测试如下。
+
+```moonbit
+///|
+async test "two sequential core filesystem calls" {
+  assert_true(@fs.exists("."))
+  assert_true(@fs.exists("."))
+}
+```
+
+该复现排除了对 BufferUtils 和本项目 C 桥接的依赖。消毒器提前停止，余下路径仍需在修复后的工具链上全量复跑。发布以[同一候选提交的完整验收](RELEASE.md)为准。
+
+首轮 [Ubuntu 性能检查](https://github.com/ZSeanYves/BufferUtils/actions/runs/51947368091/job/160611256344) 有 20 / 21 个配对点达标。普通异步复制 1 MiB 的三批耗时比分别为 2.63、3.88、2.72，均高于原基准 2.16 的 115%。后续优化复用普通写入闭包，仅在短写时重试剩余范围。共享复制保留整块取消保护，移除内部重复的保护。基准和阈值保持不变。
+
+## 采用建议
+
+**可优先试用共享字节、协议解析和同步流。** Linux 异步文件 I/O 仍有上述运行时风险。对频繁小块异步复制、要求内核零拷贝或需要 Windows 运行保证的项目，仍建议先验证目标负载。当前证据不足以支持全面替代 Rust 的结论。
 
 ## 哪些路径可以免去载荷复制
 
@@ -30,7 +53,7 @@
 - `copy_file` 在截断前检查打开的文件身份和类型，按完成的块报告进度。macOS 上使用真实硬链接和符号链接复测，两个别名均被拒绝且原内容保留。覆盖写入不保证原子替换或落盘。取消或失败可能留下部分文件。对有缓冲的目标，错误进度表示已接收的字节，未刷出的尾部需从写入器恢复。
 - 首次将 `buffer` 加入 UBSan 后，偏移 4 读取 64 位整数触发未对齐加载。游标现复用 `Buf` 逐字节解码，异步整数读取也移除了宽指针加载。[回归测试](../src/buffer/buffer_test.mbt)覆盖偏移 0 至 7、两种字节序和 16、32、64 位整数。复测保留了对齐检查。
 
-## 本地验证
+## 首轮候选的本地验证
 
 | 环境 | 结果 |
 | --- | --- |
@@ -38,11 +61,11 @@
 | Ubuntu 24.04.4 ARM64 虚拟机，nightly，Zig 0.15.2 提供的 Clang 20 及 musl | release 原生 159 项通过。独立消费项目编译、测试和运行通过 |
 | macOS 原生 release 消毒器 | `buffer`、`native`、`async_io` 的 ASan + UBSan 和 TSan 各通过 110 项 |
 | macOS nightly 覆盖率 | 核心包 2,394 / 2,518，合计 95.08%。buffer 98.1%，io 96.6%，async_io 93.7%，native 90.7%。该数字不衡量 C 分支覆盖率 |
-| Windows x86-64 | 三份 C 源码已交叉编译为目标文件。尚未在 Windows 上链接与运行 |
+| Windows x86-64 | 本地交叉编译三份 C 源码，另在 [Windows CI](https://github.com/ZSeanYves/BufferUtils/actions/runs/51947368091/job/160611256051) 完成常规验证 |
 
 独立消费验证使用本地打包内容和临时工作区。未上传 Mooncakes，未验证注册表安装。发布前仍须按[发布流程](RELEASE.md)检查同一提交的多平台 CI、消毒器、性能及发布后消费结果。
 
-## 与 Rust 的耗时对照
+## 首轮候选与 Rust 的耗时对照
 
 本机 Apple M4，MoonBit nightly release，对照 Rust 1.101.0、bytes 1.12.2、Tokio 1.55.0。三批共 21 个配对数据点，每个数据点每批预热 10 次、测量 30 次。表中为三批 MoonBit / Rust 单次耗时比的中位数，低于 1 表示 MoonBit 本次耗时更短。
 
@@ -64,4 +87,8 @@ rc.2 同机对应的耗时比为 8.09×、1.89×。两次测量分别校准迭�
 
 三批样本的质量、结构计数、复制计数和异步控制项检查均通过。以同机 rc.2 为基准，21 个配对数据点均通过仓库的 15% 回退检查。直接套用仓库 Ubuntu x86-64 基准时，克隆、切片、分割各两个尺寸共六项未通过。跨架构结果不能确认 Linux 是否回退，也不满足发布性能门槛。保留原基准，待同平台 CI 验证。
 
-下一轮优先分析每块异步调度、同步小块写入和批量向量写入的成本，见[测量方法](PERFORMANCE.md)。
+## 首轮 CI 后的优化复测
+
+同一台 Apple M4 上使用 nightly release 交替运行首轮与优化后的程序，各三批。按每批耗时中位数再取中位数，普通异步复制 1 KiB 和 1 MiB 的耗时分别下降约 19% 和 12%。同步缓冲小写下降约 5%，大块直写差异不足 1%。见[测量方法](PERFORMANCE.md)。
+
+另用 1 MiB 不可变字节在内存流之间执行共享复制。每个样本传输 65,536 个块，逐次校验长度及底层对象身份。1 KiB 和 8 KiB 块的批次中位耗时均下降约 31%。这项本地对照未测量文件、网络或 Rust 的共享实现。

@@ -381,21 +381,28 @@ impl AsyncWrite with fn write_all(
         raise err.add_progress(progress.to_int64())
       err => raise err
     }
-    if count == 0 {
-      raise @syncio.io_error(
-        @syncio.WriteZero,
-        "async write_all",
-        progress=progress.to_int64(),
-      )
-    }
-    if count < 0 || count > len - progress {
-      raise @syncio.io_error(
-        @syncio.ContractViolation,
-        "async write_all",
-        progress=progress.to_int64(),
-      )
-    }
+    check_write_progress(count, len - progress, progress)
     continue progress + count
+  }
+}
+
+///|
+#inline
+fn check_write_progress(
+  count : Int32,
+  remaining : Int32,
+  progress : Int32,
+) -> Unit raise @syncio.IoError {
+  if count <= 0 || count > remaining {
+    raise @syncio.io_error(
+      if count == 0 {
+        @syncio.WriteZero
+      } else {
+        @syncio.ContractViolation
+      },
+      "async write_all",
+      progress=progress.to_int64(),
+    )
   }
 }
 
@@ -561,10 +568,17 @@ pub async fn[W : AsyncWrite] write_shared(
       message="source range is invalid",
     )
   }
-  let count = AsyncWrite::write_shared(
-    writer,
-    source.slice(offset, offset + len),
+  checked_shared_write_count(
+    AsyncWrite::write_shared(writer, source.slice(offset, offset + len)),
+    len,
   )
+}
+
+///|
+fn checked_shared_write_count(
+  count : Int32,
+  len : Int32,
+) -> Int32 raise @syncio.IoError {
   if count < 0 || count > len {
     raise @syncio.io_error(@syncio.ContractViolation, "async write_shared")
   }
@@ -597,24 +611,41 @@ pub async fn[W : AsyncWrite] write_all_shared(
       message="source range is invalid",
     )
   }
-  for progress = 0; progress < len; {
-    check_cancellation()
-    let count = @async.protect_from_cancel(() => {
-      let count = write_shared(
-        writer,
-        source,
-        offset=offset + progress,
-        len=len - progress,
-      )
-      if count == 0 {
+  drain_shared(
+    writer,
+    source.slice(offset, offset + len),
+    cancel_between_writes=true,
+  )
+}
+
+///|
+/// A copy already protects the entire chunk consumed from its reader. Direct
+/// callers of write_all_shared can stop between two committed short writes.
+async fn[W : AsyncWrite] drain_shared(
+  writer : W,
+  source : @buffer.SharedBytes,
+  cancel_between_writes~ : Bool,
+) -> Unit {
+  let mut progress = 0
+  try {
+    while progress < source.len() {
+      let remaining = source.suffix(progress)
+      let count = if cancel_between_writes {
+        check_cancellation()
+        @async.protect_from_cancel(() => {
+          AsyncWrite::write_shared(writer, remaining)
+        })
+      } else {
+        AsyncWrite::write_shared(writer, remaining)
+      }
+      if checked_shared_write_count(count, remaining.len()) == 0 {
         raise @syncio.io_error(@syncio.WriteZero, "async write_all_shared")
       }
-      count
-    }) catch {
-      @syncio.IoError::Io(_) as error =>
-        raise error.add_progress(progress.to_int64())
-      error => raise error
+      progress += count
     }
-    continue progress + count
+  } catch {
+    @syncio.IoError::Io(_) as error =>
+      raise error.add_progress(progress.to_int64())
+    error => raise error
   }
 }
