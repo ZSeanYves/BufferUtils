@@ -54,6 +54,16 @@ impl @async_io.AsyncRead for RepeatingAsyncReader with fn read(
   offset~ = 0,
   max_len~ = destination.length() - offset,
 ) {
+  self.read_chunk(destination, offset, max_len)
+}
+
+///|
+fn RepeatingAsyncReader::read_chunk(
+  self : RepeatingAsyncReader,
+  destination : FixedArray[Byte],
+  offset : Int32,
+  max_len : Int32,
+) -> Int32 {
   if self.remaining_bytes == 0L || max_len == 0 {
     return 0
   }
@@ -90,6 +100,16 @@ impl @async_io.AsyncWrite for CountingAsyncWriter with fn write(
   offset~,
   len~,
 ) {
+  self.write_chunk(source, offset, len)
+}
+
+///|
+fn CountingAsyncWriter::write_chunk(
+  self : CountingAsyncWriter,
+  source : Bytes,
+  offset : Int32,
+  len : Int32,
+) -> Int32 {
   let count = Int32::min(len, self.scratch.length())
   self.scratch.blit_from_bytes(0, source, offset, count)
   let mut checksum = self.checksum
@@ -110,6 +130,59 @@ impl @async_io.AsyncWrite for CountingAsyncWriter with fn write(
 
 ///|
 impl @async_io.AsyncWrite for CountingAsyncWriter with fn flush(_self) {
+  ()
+}
+
+///|
+// The opt-in comparison reuses the original work and counters. Keep the
+// default CI case on the legacy traits so fallback regressions stay visible.
+priv struct ReadyReader(RepeatingAsyncReader)
+
+///|
+impl @async_io.AsyncRead for ReadyReader with fn poll_read(
+  self,
+  destination,
+  offset~,
+  max_len~,
+) {
+  Some(self.0.read_chunk(destination, offset, max_len))
+}
+
+///|
+impl @async_io.AsyncRead for ReadyReader with fn read(
+  self,
+  destination,
+  offset~ = 0,
+  max_len~ = destination.length() - offset,
+) {
+  self.0.read_chunk(destination, offset, max_len)
+}
+
+///|
+priv struct ReadyWriter(CountingAsyncWriter)
+
+///|
+impl @async_io.AsyncWrite for ReadyWriter with fn poll_write(
+  self,
+  source,
+  offset~,
+  len~,
+) {
+  Some(self.0.write_chunk(source, offset, len))
+}
+
+///|
+impl @async_io.AsyncWrite for ReadyWriter with fn write(
+  self,
+  source,
+  offset~,
+  len~,
+) {
+  self.0.write_chunk(source, offset, len)
+}
+
+///|
+impl @async_io.AsyncWrite for ReadyWriter with fn flush(_self) {
   ()
 }
 
@@ -136,6 +209,7 @@ fn p95(samples : Array[Double]) -> Double {
 
 ///|
 async fn run_async_copy_once(
+  ready : Bool,
   payload : Array[Byte],
   iterations : Int32,
 ) -> (Double, AsyncBenchCounters) {
@@ -154,7 +228,11 @@ async fn run_async_copy_once(
     checksum: 0,
   }
   let started = @mbench.monotonic_clock_start()
-  let copied = @async_io.copy(reader, writer, buffer_size=8192)
+  let copied = if ready {
+    @async_io.copy(ReadyReader(reader), ReadyWriter(writer), buffer_size=8192)
+  } else {
+    @async_io.copy(reader, writer, buffer_size=8192)
+  }
   let elapsed = @mbench.monotonic_clock_end(started)
   benchmark_keeper.keep(writer.checksum)
   if copied != total || writer.bytes != total {
@@ -215,8 +293,8 @@ async fn run_case_once(
   payload : Array[Byte],
   iterations : Int32,
 ) -> (Double, AsyncBenchCounters) {
-  if name == "async_copy" {
-    run_async_copy_once(payload, iterations)
+  if name != "tcp_loopback" {
+    run_async_copy_once(name == "async_copy_ready", payload, iterations)
   } else {
     run_tcp_loopback_once(payload, iterations)
   }
@@ -224,7 +302,7 @@ async fn run_case_once(
 
 ///|
 fn iteration_limit(name : String, payload_size : Int32) -> Int32 {
-  if name == "async_copy" {
+  if name != "tcp_loopback" {
     Int32::max(1, 2147483647 / payload_size)
   } else {
     maximum_iterations
@@ -233,9 +311,9 @@ fn iteration_limit(name : String, payload_size : Int32) -> Int32 {
 
 ///|
 fn workload_multiplier(name : String, payload_size : Int32) -> Int32 {
-  if name == "async_copy" && payload_size == 1024 {
+  if name != "tcp_loopback" && payload_size == 1024 {
     16
-  } else if name == "async_copy" {
+  } else if name != "tcp_loopback" {
     2
   } else {
     1
@@ -283,7 +361,14 @@ async fn measure_case(
 ) -> AsyncBenchStats {
   let mut iterations = initial_iterations
   let limit = iteration_limit(name, payload.length())
-  let forced = forced_iterations(name, payload.length())
+  let forced = forced_iterations(
+    if name == "async_copy_ready" {
+      "async_copy"
+    } else {
+      name
+    },
+    payload.length(),
+  )
   match forced {
     Some(value) if value <= limit => iterations = value
     Some(_) => abort("shared iteration count exceeds the async benchmark limit")
@@ -415,6 +500,9 @@ async fn main {
   for size in [1024, 1024 * 1024] {
     if selected is None || selected == Some("async_copy") {
       print_case("async_copy", size, batch, raw, evidence, multiplier)
+    }
+    if selected == Some("async_copy_ready") {
+      print_case("async_copy_ready", size, batch, raw, evidence, multiplier)
     }
     if selected is None || selected == Some("tcp_loopback") {
       print_case("tcp_loopback", size, batch, raw, evidence, multiplier)

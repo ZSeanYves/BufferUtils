@@ -204,6 +204,8 @@ pub(open) trait AsyncClose {
 
 pub(open) trait AsyncRead {
   async fn read(Self, FixedArray[Byte], offset? : Int32, max_len? : Int32) -> Int32
+  fn poll_read(Self, FixedArray[Byte], offset~ : Int32, max_len~ : Int32) -> Int32? raise = _
+  fn poll_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? raise = _
   async fn try_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? = _
   async fn read_exact(Self, FixedArray[Byte], offset? : Int32, len? : Int32) -> Unit = _
   async fn read_to_end(Self) -> Bytes = _
@@ -237,6 +239,8 @@ pub(open) trait AsyncSeek {
 
 pub(open) trait AsyncWrite {
   async fn write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32
+  fn poll_write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32? raise = _
+  fn poll_write_shared(Self, @buffer.SharedBytes) -> Int32? raise = _
   async fn write_shared(Self, @buffer.SharedBytes) -> Int32 = _
   async fn flush(Self) -> Unit
   async fn shutdown(Self) -> Unit = _

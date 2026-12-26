@@ -26,6 +26,19 @@ such as `@io.Read::read`.
   Use constructors and `read_shared` or `to_shared_bytes` for ownership
   transfer. Core bytes supplied to `SharedBytes::from_bytes` must stay
   immutable, including any underlying array reinterpreted by unsafe code.
+- The new `AsyncRead::poll_read`, `AsyncRead::poll_read_shared`,
+  `AsyncWrite::poll_write` and `AsyncWrite::poll_write_shared` methods
+  default to `None`. Existing implementations can keep their async methods.
+  Opt in when an operation can complete without blocking. For a nonempty
+  request, `Some(0)` or an empty shared range indicates EOF on reads.
+  A drain treats a zero write as `WriteZero`. A successful short write
+  commits just its prefix. Never retain a borrowed buffer.
+- `None` leaves the bytes untouched and registers no wakeup. Await the
+  corresponding async method once instead of polling in a loop. For shared
+  reads, `poll_read_shared` returning `None` defers to `try_read_shared`.
+  Only when that async method returns `None` does `copy` switch to scratch
+  storage. A specialized shared writer should implement the shared hook
+  separately so it can keep the accepted range.
 
 - `BytesMut` writable callbacks edit temporary storage. Use their returned
   result after the call and avoid resizing the receiver inside the callback.

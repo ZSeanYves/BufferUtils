@@ -21,7 +21,53 @@ See the [December 2026 audit](AUDIT_2026-12-26.md) for the local macOS arm64
 comparison with these versions. The committed baseline remains specific to
 Ubuntu x86-64.
 
-## Async copy allocation study
+## Synchronously ready async copy
+
+[Tokio's copy loop](https://docs.rs/tokio/latest/src/tokio/io/util/copy.rs.html)
+advances a cursor after each successful write. Its
+[reader](https://docs.rs/tokio/latest/tokio/io/trait.AsyncRead.html) and
+[writer](https://docs.rs/tokio/latest/tokio/io/trait.AsyncWrite.html)
+arrange a wakeup on pending I/O. BufferUtils keeps the same committed-prefix
+rule. The [optional synchronous methods](MIGRATION.md) leave scheduling to
+the existing Core async operations. A pending write resumes at the first
+unwritten byte, with cancellation protected until that chunk is complete.
+File and TCP adapters still use Core's async controller.
+
+The [copy loop](../src/async_io/ops.mbt) processes ready chunks inside
+ordinary functions. In a native experiment, putting the same decisions
+inside an async loop still allocated seven objects per ready chunk.
+Following the goal of [cooperative scheduling](https://docs.rs/tokio/latest/tokio/task/coop/index.html),
+each copy checks cancellation after complete chunks and yields every
+4,096 chunks. This is a local scheduling choice. A yield every 128 chunks
+cost more than the saved work on the 1 KiB macOS fixture.
+
+Apple M4, MoonBit nightly `c15c49a0e`, Rust 1.101.0 and Tokio 1.55.0.
+The columns show milliseconds per 640 MiB sample, using the median of three
+batch medians. Each batch used 10 warmups and 30 measured samples. All four
+columns have identical byte and call counts, including two payload copies.
+The 1 MiB input is transferred in 8 KiB chunks.
+
+| Input | 4b20228 | Async fallback | Ready | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB × 655,360 | 60.89 | 65.49 | 22.13 | 16.63 |
+| 1 MiB × 640 | 21.42 | 21.77 | 16.65 | 16.36 |
+
+The 1 KiB fallback cost increased by 7.5% in this run. Its nine recurring
+object allocations per chunk stayed unchanged. Using the generated-C
+counter described below on 983,040 nonempty chunks, ordinary ready copy
+had no per-chunk allocation sites. The 240 scheduling yields accounted for
+2,400 recurring objects, including scheduler work. Setup, EOF, payload
+arrays and object headers are excluded. The separate memory-to-memory shared
+path retained the original backing and still allocated a 16-byte optional
+range per read on this compiler.
+
+Use `moon run src/bench_async --target native --release -- 1 async_copy_ready`
+for the opt-in sample. It uses the `async_copy` iteration map when present.
+CI stores its three batches separately in `moonbit-ready-*.csv` with the
+same sample quality and copy checks. The original `async_copy` comparison
+still exercises both default implementations against the existing Rust gate.
+
+## Async copy allocation study at 4b20228
 
 The [previous Linux run](https://github.com/ZSeanYves/BufferUtils/actions/runs/51949521282/job/160618076402)
 at `cf05caa` passed the ratio gate. The 1 KiB and 1 MiB ordinary copy ratios

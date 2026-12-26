@@ -104,6 +104,26 @@ pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn re
 }
 
 ///|
+pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn poll_read_shared(
+  self,
+  max_len~,
+) {
+  if max_len < 0 {
+    raise @syncio.io_error(@syncio.InvalidInput, "AsyncChain::read")
+  }
+  if max_len == 0 {
+    return Some(empty_chunk)
+  }
+  if !self.first_done {
+    match AsyncRead::poll_read_shared(self.first, max_len~) {
+      Some(chunk) if chunk.is_empty() => self.first_done = true
+      result => return result
+    }
+  }
+  AsyncRead::poll_read_shared(self.second, max_len~)
+}
+
+///|
 pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B] with fn try_read_shared(
   self,
   max_len~,
@@ -166,18 +186,52 @@ pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn read(
 }
 
 ///|
+pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn poll_read_shared(
+  self,
+  max_len~,
+) {
+  let limited = self.shared_limit(max_len)
+  if limited == 0 {
+    return Some(empty_chunk)
+  }
+  self.accept_shared(
+    AsyncRead::poll_read_shared(self.inner, max_len=limited),
+    limited,
+  )
+}
+
+///|
 pub impl[R : AsyncRead] AsyncRead for AsyncTake[R] with fn try_read_shared(
   self,
   max_len~,
 ) {
-  if max_len < 0 {
-    raise @syncio.io_error(@syncio.InvalidInput, "AsyncTake::read")
-  }
-  let limited = Int64::min(self.remaining, max_len.to_int64()).to_int()
+  let limited = self.shared_limit(max_len)
   if limited == 0 {
     return Some(empty_chunk)
   }
-  let result = AsyncRead::try_read_shared(self.inner, max_len=limited)
+  self.accept_shared(
+    AsyncRead::try_read_shared(self.inner, max_len=limited),
+    limited,
+  )
+}
+
+///|
+fn[R] AsyncTake::shared_limit(
+  self : AsyncTake[R],
+  max_len : Int32,
+) -> Int32 raise @syncio.IoError {
+  if max_len < 0 {
+    raise @syncio.io_error(@syncio.InvalidInput, "AsyncTake::read")
+  }
+  Int64::min(self.remaining, max_len.to_int64()).to_int()
+}
+
+///|
+fn[R] AsyncTake::accept_shared(
+  self : AsyncTake[R],
+  result : @buffer.SharedBytes?,
+  limited : Int32,
+) -> @buffer.SharedBytes? raise @syncio.IoError {
   if result is Some(chunk) {
     if chunk.len() > limited {
       raise @syncio.io_error(@syncio.ContractViolation, "async shared read")
@@ -214,6 +268,16 @@ pub fn[R, W] AsyncBufStream::into_parts(
 }
 
 ///|
+pub impl[R : AsyncRead, W] AsyncRead for AsyncBufStream[R, W] with fn poll_read(
+  self,
+  destination,
+  offset~,
+  max_len~,
+) {
+  AsyncRead::poll_read(self.reader, destination, offset~, max_len~)
+}
+
+///|
 pub impl[R : AsyncRead, W] AsyncRead for AsyncBufStream[R, W] with fn read(
   self,
   destination,
@@ -244,6 +308,24 @@ pub impl[R : AsyncRead, W] AsyncBufRead for AsyncBufStream[R, W] with fn read_un
   delimiter,
 ) {
   AsyncBufRead::read_until(self.reader, delimiter)
+}
+
+///|
+pub impl[R, W : AsyncWrite] AsyncWrite for AsyncBufStream[R, W] with fn poll_write(
+  self,
+  source,
+  offset~,
+  len~,
+) {
+  AsyncWrite::poll_write(self.writer, source, offset~, len~)
+}
+
+///|
+pub impl[R, W : AsyncWrite] AsyncWrite for AsyncBufStream[R, W] with fn poll_write_shared(
+  self,
+  source,
+) {
+  AsyncWrite::poll_write_shared(self.writer, source)
 }
 
 ///|

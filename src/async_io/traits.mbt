@@ -12,6 +12,13 @@ pub(all) enum AsyncSeekFrom {
 /// Use the caller's destination only until the read returns.
 pub(open) trait AsyncRead {
   async fn read(Self, FixedArray[Byte], offset? : Int32, max_len? : Int32) -> Int32
+  /// Attempt one nonblocking read. Some(n) consumes n bytes, including
+  /// Some(0) at EOF for a nonempty request. None leaves the stream and
+  /// destination untouched. The caller can then await read for wakeup.
+  fn poll_read(Self, FixedArray[Byte], offset~ : Int32, max_len~ : Int32) -> Int32? raise = _
+  /// Attempt a shared read now. None defers to try_read_shared without
+  /// consuming input. An empty range indicates EOF for a nonempty request.
+  fn poll_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? raise = _
   /// Return an owned range of at most max_len bytes, empty at EOF.
   /// None leaves the stream untouched and requests the reusable buffer path.
   async fn try_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? = _
@@ -149,6 +156,20 @@ impl AsyncRead with fn read_f64_le(self) {
 }
 
 ///|
+#inline
+fn[R : AsyncRead] poll_read_checked(
+  reader : R,
+  destination : FixedArray[Byte],
+  offset : Int32,
+  len : Int32,
+) -> Int32? raise {
+  match AsyncRead::poll_read(reader, destination, offset~, max_len=len) {
+    Some(n) => Some(checked_read_count(n, len))
+    None => None
+  }
+}
+
+///|
 /// Validate progress before publishing it to a buffer or consuming it.
 #inline
 async fn[R : AsyncRead] read_checked(
@@ -157,6 +178,9 @@ async fn[R : AsyncRead] read_checked(
   offset : Int32,
   len : Int32,
 ) -> Int32 {
+  if poll_read_checked(reader, destination, offset, len) is Some(n) {
+    return n
+  }
   checked_read_count(
     AsyncRead::read(reader, destination, offset~, max_len=len),
     len,
@@ -208,6 +232,19 @@ impl AsyncRead with fn read_exact(
 }
 
 ///|
+impl AsyncRead with fn poll_read(_self, _destination, offset~, max_len~) {
+  ignore(offset)
+  ignore(max_len)
+  None
+}
+
+///|
+impl AsyncRead with fn poll_read_shared(_self, max_len~) {
+  ignore(max_len)
+  None
+}
+
+///|
 impl AsyncRead with fn try_read_shared(_self, max_len~) {
   ignore(max_len)
   None
@@ -223,6 +260,12 @@ impl AsyncRead with fn read_to_end(self) {
 /// Copy any bytes that need to outlive the write, including queued output.
 pub(open) trait AsyncWrite {
   async fn write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32
+  /// Attempt one nonblocking write. Some(n) commits the first n bytes.
+  /// None commits nothing and defers to write. Never retain borrowed bytes.
+  fn poll_write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32? raise = _
+  /// Like poll_write, but the accepted immutable range may be retained.
+  /// None defers to write_shared, preserving its ownership semantics.
+  fn poll_write_shared(Self, @buffer.SharedBytes) -> Int32? raise = _
   /// The range is immutable and may be retained after this call.
   async fn write_shared(Self, @buffer.SharedBytes) -> Int32 = _
   async fn flush(Self) -> Unit
@@ -246,6 +289,18 @@ pub(open) trait AsyncWrite {
   async fn write_i64_le(Self, Int64) -> Unit = _
   async fn write_f64_be(Self, Double) -> Unit = _
   async fn write_f64_le(Self, Double) -> Unit = _
+}
+
+///|
+impl AsyncWrite with fn poll_write(_self, _source, offset~, len~) {
+  ignore(offset)
+  ignore(len)
+  None
+}
+
+///|
+impl AsyncWrite with fn poll_write_shared(_self, _source) {
+  None
 }
 
 ///|
@@ -376,7 +431,14 @@ impl AsyncWrite with fn write_all(
     raise @syncio.io_error(@syncio.InvalidInput, "async write_all")
   }
   for progress = 0; progress < len; {
-    let count = self.write(source, offset=offset + progress, len=len - progress) catch {
+    let count = try {
+      let start = offset + progress
+      let remaining = len - progress
+      match self.poll_write(source, offset=start, len=remaining) {
+        Some(n) => n
+        None => self.write(source, offset=start, len=remaining)
+      }
+    } catch {
       @syncio.IoError::Io(_) as err =>
         raise err.add_progress(progress.to_int64())
       err => raise err
@@ -492,6 +554,18 @@ pub async fn[R : AsyncRead] read_to_end(reader : R) -> Bytes {
 }
 
 ///|
+#inline
+async fn[R : AsyncRead] first_shared(
+  reader : R,
+  limit : Int32,
+) -> @buffer.SharedBytes? {
+  match AsyncRead::poll_read_shared(reader, max_len=limit) {
+    Some(_) as ready => ready
+    None => AsyncRead::try_read_shared(reader, max_len=limit)
+  }
+}
+
+///|
 /// Read all remaining bytes, preserving a contiguous shared backing when possible.
 pub async fn[R : AsyncRead] read_to_shared_bytes(
   reader : R,
@@ -499,7 +573,7 @@ pub async fn[R : AsyncRead] read_to_shared_bytes(
   let chunk_size = 8192
   // A shared reader can transfer its payload. A plain reader can instead
   // fill the final allocation directly, avoiding a scratch-to-sink copy.
-  if AsyncRead::try_read_shared(reader, max_len=chunk_size) is Some(first) {
+  if first_shared(reader, chunk_size) is Some(first) {
     let output = AsyncMemoryWriter::new()
     ignore(copy_chunks(reader, output, chunk_size, first~))
     return output.to_shared_bytes()
@@ -628,9 +702,13 @@ pub async fn[W : AsyncWrite] write_all_shared(
     while progress < len {
       check_cancellation()
       let remaining = source.slice(offset + progress, offset + len)
-      let count = @async.protect_from_cancel(() => {
-        AsyncWrite::write_shared(writer, remaining)
-      })
+      let count = match AsyncWrite::poll_write_shared(writer, remaining) {
+        Some(n) => n
+        None =>
+          @async.protect_from_cancel(() => {
+            AsyncWrite::write_shared(writer, remaining)
+          })
+      }
       progress += checked_shared_progress(count, remaining.len())
     }
   } catch {

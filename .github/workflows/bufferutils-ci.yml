@@ -323,6 +323,13 @@ jobs:
               fi
               case_index=$((case_index + 1))
             done
+            # Measure the ready fixture with async_copy's iteration counts.
+            # Keep its samples separate from the existing Rust ratio gate.
+            initialize_aggregate moonbit-ready "$batch"
+            run_checked_case moonbit-ready "$moon_async_binary" moonbit-async moonbit-ready "$batch" async_copy_ready
+            scripts/check_copy_evidence \
+              ".tmp/bufferutils-bench/aggregate-moonbit-ready-batch-$batch.csv" \
+              ".tmp/bufferutils-bench/aggregate-moonbit-ready-copy-evidence-batch-$batch.csv"
             for entry in "${diagnostic_cases[@]}"; do
               IFS=: read -r case_name case_binary moon_prefix <<< "$entry"
               run_checked_case "$moon_prefix" "$case_binary" "$moon_prefix" "$moon_prefix" "$batch" "$case_name"
@@ -335,7 +342,7 @@ jobs:
               tail -n +2 ".tmp/bufferutils-bench/moonbit-async-control-raw-batch-$batch.csv" \
                 >> ".tmp/bufferutils-bench/aggregate-moonbit-async-control-raw-batch-$batch.csv"
             done
-            for prefix in moonbit moonbit-async rust; do
+            for prefix in moonbit moonbit-async moonbit-ready rust; do
               mv ".tmp/bufferutils-bench/aggregate-${prefix}-batch-$batch.csv" \
                 ".tmp/bufferutils-bench/${prefix}-batch-$batch.csv"
               mv ".tmp/bufferutils-bench/aggregate-${prefix}-raw-batch-$batch.csv" \

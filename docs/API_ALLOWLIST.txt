@@ -613,6 +613,8 @@ async_io|  fn is_closed(Self) -> Bool
 async_io|}
 async_io|pub(open) trait AsyncRead {
 async_io|  async fn read(Self, FixedArray[Byte], offset? : Int32, max_len? : Int32) -> Int32
+async_io|  fn poll_read(Self, FixedArray[Byte], offset~ : Int32, max_len~ : Int32) -> Int32? raise = _
+async_io|  fn poll_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? raise = _
 async_io|  async fn try_read_shared(Self, max_len~ : Int32) -> @buffer.SharedBytes? = _
 async_io|  async fn read_exact(Self, FixedArray[Byte], offset? : Int32, len? : Int32) -> Unit = _
 async_io|  async fn read_to_end(Self) -> Bytes = _
@@ -644,6 +646,8 @@ async_io|  async fn rewind(Self) -> Unit = _
 async_io|}
 async_io|pub(open) trait AsyncWrite {
 async_io|  async fn write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32
+async_io|  fn poll_write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32? raise = _
+async_io|  fn poll_write_shared(Self, @buffer.SharedBytes) -> Int32? raise = _
 async_io|  async fn write_shared(Self, @buffer.SharedBytes) -> Int32 = _
 async_io|  async fn flush(Self) -> Unit
 async_io|  async fn shutdown(Self) -> Unit = _

@@ -61,29 +61,49 @@ pub impl[R : AsyncRead] AsyncRead for AsyncBufReader[R] with fn read(
   offset~ = 0,
   max_len~ = destination.length() - offset,
 ) {
-  if offset < 0 || max_len < 0 || offset > destination.length() - max_len {
-    raise @syncio.io_error(@syncio.InvalidInput, "async buffered read")
+  check_range(destination.length(), offset, max_len, "async buffered read")
+  if self.buffered_len() == 0 && max_len > 0 {
+    if max_len >= self.buffer.length() {
+      return read_checked(self.inner, destination, offset, max_len)
+    }
+    ignore(self.refill())
   }
-  if max_len == 0 {
-    return 0
-  }
-  let resident = self.buffered_len()
-  if resident > 0 {
-    let count = Int32::min(max_len, resident)
-    FixedArray::unsafe_blit(destination, offset, self.buffer, self.start, count)
-    self.start += count
-    return count
-  }
-  if max_len >= self.buffer.length() {
-    return read_checked(self.inner, destination, offset, max_len)
-  }
-  if self.refill() == 0 {
-    return 0
-  }
+  self.read_resident(destination, offset, max_len)
+}
+
+///|
+fn[R] AsyncBufReader::read_resident(
+  self : AsyncBufReader[R],
+  destination : FixedArray[Byte],
+  offset : Int32,
+  max_len : Int32,
+) -> Int32 {
   let count = Int32::min(max_len, self.buffered_len())
   FixedArray::unsafe_blit(destination, offset, self.buffer, self.start, count)
   self.start += count
   count
+}
+
+///|
+pub impl[R : AsyncRead] AsyncRead for AsyncBufReader[R] with fn poll_read(
+  self,
+  destination,
+  offset~,
+  max_len~,
+) {
+  check_range(destination.length(), offset, max_len, "async buffered read")
+  if self.buffered_len() == 0 && max_len > 0 {
+    if max_len >= self.buffer.length() {
+      return poll_read_checked(self.inner, destination, offset, max_len)
+    }
+    guard poll_read_checked(self.inner, self.buffer, 0, self.buffer.length())
+      is Some(n) else {
+      return None
+    }
+    self.start = 0
+    self.end = n
+  }
+  Some(self.read_resident(destination, offset, max_len))
 }
 
 ///|

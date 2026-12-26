@@ -88,26 +88,81 @@ pub impl[W : AsyncWrite] AsyncWrite for AsyncBufWriter[W] with fn write(
   offset~,
   len~,
 ) {
-  if offset < 0 || len < 0 || offset > source.length() - len {
-    raise @syncio.io_error(@syncio.InvalidInput, "async buffered write")
-  }
+  check_range(source.length(), offset, len, "async buffered write")
   if len == 0 {
     return 0
   }
   if self.buffered_len() == 0 && len >= self.capacity {
-    let count = AsyncWrite::write(self.inner, source, offset~, len~)
-    if count < 0 || count > len {
-      raise @syncio.io_error(@syncio.ContractViolation, "async buffered write")
-    }
-    return count
+    return checked_direct_write(
+      AsyncWrite::write(self.inner, source, offset~, len~),
+      len,
+    )
   }
   if self.end == self.capacity {
     self.flush_buffer()
   }
+  self.append(source, offset, len)
+}
+
+///|
+fn checked_direct_write(
+  count : Int32,
+  len : Int32,
+) -> Int32 raise @syncio.IoError {
+  if count < 0 || count > len {
+    raise @syncio.io_error(@syncio.ContractViolation, "async buffered write")
+  }
+  count
+}
+
+///|
+fn[W] AsyncBufWriter::append(
+  self : AsyncBufWriter[W],
+  source : Bytes,
+  offset : Int32,
+  len : Int32,
+) -> Int32 {
   let count = Int32::min(len, self.capacity - self.end)
   self.buffer.blit_from_bytes(self.end, source, offset, count)
   self.end += count
   count
+}
+
+///|
+pub impl[W : AsyncWrite] AsyncWrite for AsyncBufWriter[W] with fn poll_write(
+  self,
+  source,
+  offset~,
+  len~,
+) {
+  check_range(source.length(), offset, len, "async buffered write")
+  if len == 0 {
+    return Some(0)
+  }
+  if self.buffered_len() == 0 && len >= self.capacity {
+    guard AsyncWrite::poll_write(self.inner, source, offset~, len~) is Some(n) else {
+      return None
+    }
+    return Some(checked_direct_write(n, len))
+  }
+  if self.end == self.capacity {
+    return None
+  }
+  Some(self.append(source, offset, len))
+}
+
+///|
+pub impl[W : AsyncWrite] AsyncWrite for AsyncBufWriter[W] with fn poll_write_shared(
+  self,
+  source,
+) {
+  let view = source.as_bytes_view()
+  AsyncWrite::poll_write(
+    self,
+    view.data(),
+    offset=view.start_offset(),
+    len=source.len(),
+  )
 }
 
 ///|

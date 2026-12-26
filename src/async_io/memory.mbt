@@ -18,6 +18,26 @@ pub impl AsyncRead for AsyncMemoryReader with fn read(
   offset~ = 0,
   max_len~ = destination.length() - offset,
 ) {
+  self.read_now(destination, offset, max_len)
+}
+
+///|
+pub impl AsyncRead for AsyncMemoryReader with fn poll_read(
+  self,
+  destination,
+  offset~,
+  max_len~,
+) {
+  Some(self.read_now(destination, offset, max_len))
+}
+
+///|
+fn AsyncMemoryReader::read_now(
+  self : AsyncMemoryReader,
+  destination : FixedArray[Byte],
+  offset : Int32,
+  max_len : Int32,
+) -> Int32 raise @syncio.IoError {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async memory read")
   }
@@ -35,6 +55,14 @@ pub impl AsyncRead for AsyncMemoryReader with fn read(
 
 ///|
 pub impl AsyncRead for AsyncMemoryReader with fn try_read_shared(self, max_len~) {
+  AsyncRead::poll_read_shared(self, max_len~)
+}
+
+///|
+pub impl AsyncRead for AsyncMemoryReader with fn poll_read_shared(
+  self,
+  max_len~,
+) {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async memory read")
   }
@@ -100,7 +128,23 @@ pub fn AsyncMemoryWriter::to_shared_bytes(
 }
 
 ///|
+pub impl AsyncWrite for AsyncMemoryWriter with fn poll_write_shared(
+  self,
+  source,
+) {
+  Some(self.append_shared(source))
+}
+
+///|
 pub impl AsyncWrite for AsyncMemoryWriter with fn write_shared(self, source) {
+  self.append_shared(source)
+}
+
+///|
+fn AsyncMemoryWriter::append_shared(
+  self : AsyncMemoryWriter,
+  source : @buffer.SharedBytes,
+) -> Int32 raise @syncio.IoError {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async memory write")
   }
@@ -117,6 +161,26 @@ pub impl AsyncWrite for AsyncMemoryWriter with fn write(
   offset~,
   len~,
 ) {
+  self.append(source, offset, len)
+}
+
+///|
+pub impl AsyncWrite for AsyncMemoryWriter with fn poll_write(
+  self,
+  source,
+  offset~,
+  len~,
+) {
+  Some(self.append(source, offset, len))
+}
+
+///|
+fn AsyncMemoryWriter::append(
+  self : AsyncMemoryWriter,
+  source : Bytes,
+  offset : Int32,
+  len : Int32,
+) -> Int32 raise @syncio.IoError {
   if self.closed {
     raise @syncio.io_error(@syncio.Closed, "async memory write")
   }
@@ -225,26 +289,54 @@ pub impl AsyncRead for AsyncDuplexStream with fn try_read_shared(self, max_len~)
 }
 
 ///|
+pub impl AsyncRead for AsyncDuplexStream with fn poll_read_shared(
+  self,
+  max_len~,
+) {
+  if max_len < 0 {
+    raise @syncio.io_error(@syncio.InvalidInput, "async duplex read")
+  }
+  if max_len == 0 || self.read_closed {
+    return Some(empty_chunk)
+  }
+  if self.pending.is_empty() {
+    let queued = self.incoming.try_get() catch {
+      @aqueue.QueueAlreadyClosed => {
+        self.read_closed = true
+        return Some(empty_chunk)
+      }
+      error => raise error
+    }
+    guard queued is Some(chunk) else { return None }
+    self.pending = chunk
+  }
+  Some(self.take_pending(max_len))
+}
+
+///|
 /// Receive an immutable range without copying the queued payload.
 pub async fn AsyncDuplexStream::read_shared(
   self : AsyncDuplexStream,
   max_len~ : Int32 = 2147483647,
 ) -> @buffer.SharedBytes {
-  if max_len < 0 {
-    raise @syncio.io_error(@syncio.InvalidInput, "async duplex read")
+  if AsyncRead::poll_read_shared(self, max_len~) is Some(chunk) {
+    return chunk
   }
-  if max_len == 0 || self.read_closed {
-    return empty_chunk
-  }
-  if self.pending.is_empty() {
-    self.pending = self.incoming.get() catch {
-      @aqueue.QueueAlreadyClosed => {
-        self.read_closed = true
-        return empty_chunk
-      }
-      error => raise error
+  self.pending = self.incoming.get() catch {
+    @aqueue.QueueAlreadyClosed => {
+      self.read_closed = true
+      return empty_chunk
     }
+    error => raise error
   }
+  self.take_pending(max_len)
+}
+
+///|
+fn AsyncDuplexStream::take_pending(
+  self : AsyncDuplexStream,
+  max_len : Int32,
+) -> @buffer.SharedBytes raise @buffer.BufferError {
   let chunk = self.pending
   if chunk.len() <= max_len {
     self.pending = empty_chunk
@@ -278,14 +370,44 @@ pub impl AsyncWrite for AsyncDuplexStream with fn write(
 }
 
 ///|
+pub impl AsyncWrite for AsyncDuplexStream with fn poll_write_shared(
+  self,
+  source,
+) {
+  let chunk = self.write_prefix(source)
+  if chunk.is_empty() {
+    return Some(0)
+  }
+  let accepted = self.outgoing.try_put(chunk) catch {
+    @aqueue.QueueAlreadyClosed =>
+      raise @syncio.io_error(@syncio.BrokenPipe, "async duplex write")
+    error => raise error
+  }
+  if accepted {
+    Some(chunk.len())
+  } else {
+    None
+  }
+}
+
+///|
 pub impl AsyncWrite for AsyncDuplexStream with fn write_shared(self, source) {
+  let chunk = self.write_prefix(source)
+  if chunk.is_empty() {
+    return 0
+  }
+  self.enqueue(chunk)
+}
+
+///|
+fn AsyncDuplexStream::write_prefix(
+  self : AsyncDuplexStream,
+  source : @buffer.SharedBytes,
+) -> @buffer.SharedBytes raise {
   if self.write_closed {
     raise @syncio.io_error(@syncio.Closed, "async duplex write")
   }
-  if source.is_empty() {
-    return 0
-  }
-  self.enqueue(source.prefix(Int32::min(self.capacity, source.len())))
+  source.prefix(Int32::min(self.capacity, source.len()))
 }
 
 ///|

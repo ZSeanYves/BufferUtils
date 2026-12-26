@@ -9,6 +9,9 @@
   a single in-memory buffer remains limited by `Int32`.
 - Added native immutable byte adoption, shared memory and duplex transfers,
   and direct mapped-range writes to blocking files and TCP streams.
+- Added optional synchronous readiness methods to `AsyncRead` and
+  `AsyncWrite`. Async copy drains ready chunks in a bounded loop and
+  resumes pending writes at the first uncommitted byte.
 - Removed unaligned integer loads from cursor decoding. Added the buffer
   package to sanitizer runs and tested both byte orders at all offsets.
 - Isolated mutable callbacks, recovered buffers and queued duplex writes
