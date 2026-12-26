@@ -1,0 +1,4 @@
+import {
+  "ZSeanYves/bufferutils/buffer",
+  "ZSeanYves/bufferutils/io",
+} for "test"

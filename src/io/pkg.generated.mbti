@@ -7,6 +7,16 @@ import {
 }
 
 // Values
+pub const DEFAULT_CAPACITY : Int32 = 8192
+
+pub fn check_range(Int32, Int32, Int32, String) -> Unit raise IoError
+
+pub fn checked_count(Int32, Int32, String, progress? : Int64) -> Int32 raise IoError
+
+pub fn[R : Read, W : Write] copy(R, W, buffer_size? : Int32) -> Int64 raise IoError
+
+pub fn decode_line(BytesView) -> String raise IoError
+
 pub fn io_error(IoErrorKind, String, context? : String, path? : String, raw_code? : Int32, progress? : Int64, message? : String) -> IoError
 
 pub fn[R : Read] read_exact_fixed(R, FixedArray[Byte], Int32, Int32) -> Unit raise IoError
@@ -34,6 +44,7 @@ pub suberror IoError {
 }
 pub fn IoError::add_progress(Self, Int64) -> Self
 pub fn IoError::context(Self) -> String
+pub fn IoError::details(Self) -> IoFailure
 pub fn IoError::is_interrupted(Self) -> Bool
 pub fn IoError::kind(Self) -> IoErrorKind
 pub fn IoError::message(Self) -> String
@@ -41,13 +52,13 @@ pub fn IoError::operation(Self) -> String
 pub fn IoError::path(Self) -> String
 pub fn IoError::progress(Self) -> Int64
 pub fn IoError::raw_code(Self) -> Int32
+pub fn IoError::retry_or_raise(Self, Int64) -> Unit raise Self
+pub fn IoError::with_progress(Self, Int64) -> Self
 
 // Types and methods
-pub struct BufMutWriterAdapter[B] {
-  inner : B
-}
+type BufMutWriterAdapter[B]
+#alias(into_inner)
 pub fn[B] BufMutWriterAdapter::get_ref(Self[B]) -> B
-pub fn[B] BufMutWriterAdapter::into_inner(Self[B]) -> B
 pub fn[B : @buffer.BufMut] BufMutWriterAdapter::into_shared_bytes(Self[B]) -> @buffer.SharedBytes
 pub fn[B] BufMutWriterAdapter::new(B) -> Self[B]
 pub impl[B : @buffer.BufMut] Write for BufMutWriterAdapter[B]
@@ -56,9 +67,9 @@ type BufReader[R]
 pub fn[R] BufReader::buffer(Self[R]) -> ArrayView[Byte]
 pub fn[R] BufReader::buffered_len(Self[R]) -> Int32
 pub fn[R] BufReader::capacity(Self[R]) -> Int32
-pub fn[R] BufReader::get_mut(Self[R]) -> R
+#alias(get_mut)
+#alias(into_inner)
 pub fn[R] BufReader::get_ref(Self[R]) -> R
-pub fn[R] BufReader::into_inner(Self[R]) -> R
 pub fn[R] BufReader::into_parts(Self[R]) -> (R, Bytes)
 pub fn[R] BufReader::into_shared_parts(Self[R]) -> (R, @buffer.SharedBytes) raise @buffer.BufferError
 pub fn[R] BufReader::lines(Self[R]) -> Lines[R]
@@ -70,21 +81,17 @@ pub impl[R : Read] BufRead for BufReader[R]
 pub impl[R : Read] Read for BufReader[R]
 pub impl[R : Seek] Seek for BufReader[R]
 
-pub struct BufReaderAdapter[B] {
-  inner : B
-}
+type BufReaderAdapter[B]
+#alias(into_inner)
 pub fn[B] BufReaderAdapter::get_ref(Self[B]) -> B
-pub fn[B] BufReaderAdapter::into_inner(Self[B]) -> B
 pub fn[B] BufReaderAdapter::new(B) -> Self[B]
 pub impl[B : @buffer.Buf] BufRead for BufReaderAdapter[B]
 pub impl[B : @buffer.Buf] Read for BufReaderAdapter[B]
 
-pub struct BufStream[R, W] {
-  reader : BufReader[R]
-  writer : BufWriter[W]
-}
+type BufStream[R, W]
+pub fn[R, W] BufStream::into_parts(Self[R, W]) -> (BufReader[R], BufWriter[W])
 pub fn[R, W] BufStream::new(R, W, capacity? : Int32) -> Self[R, W] raise IoError
-pub impl[R : Read, W : Write] BufRead for BufStream[R, W]
+pub impl[R : Read, W] BufRead for BufStream[R, W]
 pub impl[R : Read, W] Read for BufStream[R, W]
 pub impl[R, W : Write] Write for BufStream[R, W]
 
@@ -93,7 +100,7 @@ pub fn[W] BufWriter::buffer(Self[W]) -> ArrayView[Byte]
 pub fn[W] BufWriter::buffered_len(Self[W]) -> Int32
 pub fn[W] BufWriter::capacity(Self[W]) -> Int32
 pub fn[W : Write] BufWriter::finish(Self[W]) -> Result[W, BufWriterFinishError[W]]
-pub fn[W] BufWriter::get_mut(Self[W]) -> W
+#alias(get_mut)
 pub fn[W] BufWriter::get_ref(Self[W]) -> W
 pub fn[W] BufWriter::into_parts(Self[W]) -> (W, @buffer.SharedBytes) raise @buffer.BufferError
 pub fn[W] BufWriter::new(W, capacity? : Int32) -> Self[W] raise IoError
@@ -101,25 +108,16 @@ pub impl[W : Write + Seek] Seek for BufWriter[W]
 pub impl[W : Write] Sink for BufWriter[W]
 pub impl[W : Write] Write for BufWriter[W]
 
-pub struct BufWriterFinishError[W] {
-  writer : BufWriter[W]
-  error : IoError
-}
+type BufWriterFinishError[W]
 pub fn[W] BufWriterFinishError::error(Self[W]) -> IoError
 pub fn[W] BufWriterFinishError::into_inner(Self[W]) -> BufWriter[W]
 
-pub struct Chain[A, B] {
-  first : A
-  second : B
-  mut first_done : Bool
-}
+type Chain[A, B]
+pub fn[A, B] Chain::into_parts(Self[A, B]) -> (A, B)
 pub fn[A, B] Chain::new(A, B) -> Self[A, B]
 pub impl[A : Read, B : Read] Read for Chain[A, B]
 
-pub struct Cursor {
-  data : Array[Byte]
-  mut position : Int32
-}
+type Cursor
 pub fn Cursor::len(Self) -> Int32
 pub fn Cursor::new(ArrayView[Byte]) -> Self
 pub fn Cursor::position(Self) -> Int64
@@ -129,9 +127,7 @@ pub impl Read for Cursor
 pub impl Seek for Cursor
 pub impl Write for Cursor
 
-pub struct Empty {
-  storage : Array[Byte]
-}
+type Empty
 pub fn Empty::new() -> Self
 pub impl BufRead for Empty
 pub impl Read for Empty
@@ -141,6 +137,7 @@ pub(all) enum IoErrorKind {
   InvalidInput
   InvalidData
   NotFound
+  AlreadyExists
   PermissionDenied
   WouldBlock
   TimedOut
@@ -173,40 +170,26 @@ pub(all) struct IoFailure {
   message : String
 }
 
-pub struct IoSlice {
-  data : Bytes
-  offset : Int32
-  length : Int32
-}
+type IoSlice
 pub fn IoSlice::data(Self) -> Bytes
 pub fn IoSlice::is_empty(Self) -> Bool
 pub fn IoSlice::len(Self) -> Int32
 pub fn IoSlice::new(Bytes, Int32, Int32) -> Self raise IoError
 pub fn IoSlice::offset(Self) -> Int32
 
-pub struct IoSliceMut {
-  data : FixedArray[Byte]
-  offset : Int32
-  length : Int32
-}
+type IoSliceMut
 pub fn IoSliceMut::data(Self) -> FixedArray[Byte]
 pub fn IoSliceMut::is_empty(Self) -> Bool
 pub fn IoSliceMut::len(Self) -> Int32
 pub fn IoSliceMut::new(FixedArray[Byte], Int32, Int32) -> Self raise IoError
 pub fn IoSliceMut::offset(Self) -> Int32
 
-pub struct LineWriter[W] {
-  inner : W
-  buffer : Array[Byte]
-  mut pending_error : IoError?
-}
+type LineWriter[W]
 pub fn[W] LineWriter::into_parts(Self[W]) -> (W, Bytes)
 pub fn[W] LineWriter::new(W) -> Self[W]
 pub impl[W : Write] Write for LineWriter[W]
 
-pub struct Lines[R] {
-  reader : BufReader[R]
-}
+type Lines[R]
 pub fn[R] Lines::into_inner(Self[R]) -> BufReader[R]
 pub fn[R : Read] Lines::next(Self[R]) -> String? raise IoError
 
@@ -226,7 +209,9 @@ type MemoryReader
 pub fn MemoryReader::from_shared(@buffer.SharedBytes, max_chunk? : Int32) -> Self raise IoError
 pub fn MemoryReader::new(Bytes, max_chunk? : Int32) -> Self raise IoError
 pub fn MemoryReader::remaining(Self) -> Int32
+pub impl BufRead for MemoryReader
 pub impl Read for MemoryReader
+pub impl Seek for MemoryReader
 
 type MemoryWriter
 pub fn MemoryWriter::new(max_chunk? : Int32) -> Self raise IoError
@@ -234,9 +219,7 @@ pub fn MemoryWriter::to_bytes(Self) -> Bytes
 pub fn MemoryWriter::to_shared_bytes(Self) -> @buffer.SharedBytes
 pub impl Write for MemoryWriter
 
-pub struct Repeat {
-  byte : Byte
-}
+type Repeat
 pub fn Repeat::new(Byte) -> Self
 pub impl Read for Repeat
 
@@ -246,18 +229,14 @@ pub(all) enum SeekFrom {
   Current(Int64)
   End(Int64)
 }
+pub fn SeekFrom::adjust_for_buffer(Self, Int32) -> Self raise IoError
+pub fn SeekFrom::resolve(Self, current~ : Int64, end~ : Int64) -> Int64 raise IoError
 
-pub struct Split[R] {
-  reader : BufReader[R]
-  delimiter : Byte
-}
+type Split[R]
 pub fn[R] Split::into_inner(Self[R]) -> BufReader[R]
 pub fn[R : Read] Split::next(Self[R]) -> Bytes? raise IoError
 
-pub struct Take[R] {
-  inner : R
-  mut remaining : Int64
-}
+type Take[R]
 pub fn[R] Take::into_inner(Self[R]) -> R
 pub fn[R] Take::new(R, Int64) -> Self[R] raise IoError
 pub fn[R] Take::remaining(Self[R]) -> Int64
@@ -282,17 +261,18 @@ pub(open) trait Close {
 
 pub(open) trait Read {
   fn read(Self, FixedArray[Byte], Int32, Int32) -> Int32 raise IoError
-  fn take_remaining_shared(Self) -> @buffer.SharedBytes? raise IoError = _
-  fn read_array(Self, MutArrayView[Byte]) -> Int32 raise IoError = _
   fn read_fixed(Self, FixedArray[Byte], Int32, Int32) -> Int32 raise IoError = _
-  fn read_vectored(Self, ArrayView[IoSliceMut]) -> Int32 raise IoError = _
+  fn read_array(Self, MutArrayView[Byte]) -> Int32 raise IoError = _
   fn read_exact(Self, MutArrayView[Byte]) -> Unit raise IoError = _
+  fn read_vectored(Self, ArrayView[IoSliceMut]) -> Int32 raise IoError = _
   fn is_read_vectored(Self) -> Bool = _
+  fn try_read_shared(Self, Int32) -> @buffer.SharedBytes? raise IoError = _
+  fn take_remaining_shared(Self) -> @buffer.SharedBytes? raise IoError = _
 }
 
 pub(open) trait Seek {
   fn seek(Self, SeekFrom) -> Int64 raise IoError
-  fn stream_position(Self) -> Int64 raise IoError
+  fn stream_position(Self) -> Int64 raise IoError = _
   fn rewind(Self) -> Unit raise IoError = _
 }
 
@@ -303,10 +283,10 @@ pub(open) trait Sink {
 
 pub(open) trait Write {
   fn write(Self, Bytes, Int32, Int32) -> Int32 raise IoError
-  fn write_shared(Self, @buffer.SharedBytes) -> Int32 raise IoError = _
-  fn write_array(Self, ArrayView[Byte]) -> Int32 raise IoError = _
-  fn write_vectored(Self, ArrayView[IoSlice]) -> Int32 raise IoError = _
   fn flush(Self) -> Unit raise IoError
+  fn write_array(Self, ArrayView[Byte]) -> Int32 raise IoError = _
   fn write_all(Self, ArrayView[Byte]) -> Unit raise IoError = _
+  fn write_shared(Self, @buffer.SharedBytes) -> Int32 raise IoError = _
+  fn write_vectored(Self, ArrayView[IoSlice]) -> Int32 raise IoError = _
   fn is_write_vectored(Self) -> Bool = _
 }

@@ -1,317 +1,127 @@
 ///|
-/// An in-memory `Read` implementation with optional short-read behavior.
-priv enum MemoryReaderData {
-  Core(Bytes)
-  Shared(@buffer.SharedBytes)
-}
-
-///|
-fn MemoryReaderData::len(self : MemoryReaderData) -> Int32 {
-  match self {
-    Core(data) => data.length()
-    Shared(data) => data.len()
-  }
-}
-
-///|
-fn MemoryReaderData::copy_to(
-  self : MemoryReaderData,
-  destination : FixedArray[Byte],
-  destination_offset : Int32,
-  source_offset : Int32,
-  length : Int32,
-) -> Unit {
-  match self {
-    Core(data) =>
-      destination.blit_from_bytes(
-        destination_offset, data, source_offset, length,
-      )
-    Shared(data) =>
-      destination.blit_from_bytesview(
-        destination_offset,
-        data.as_bytes_view()[source_offset:source_offset + length],
-      )
-  }
-}
-
-///|
+/// A seekable reader of a fixed immutable range. max_chunk bounds individual
+/// reads. Taking the entire remainder is an ownership transfer.
 struct MemoryReader {
-  data : MemoryReaderData
-  mut position : Int32
+  input : @buffer.SharedBytes
+  mut pos : Int32
   max_chunk : Int32
 }
 
 ///|
-/// Create a reader over immutable bytes.
 pub fn MemoryReader::new(
-  data : Bytes,
-  max_chunk~ : Int32 = 2147483647,
+  bytes : Bytes,
+  max_chunk~ : Int32 = 0x7fffffff,
 ) -> MemoryReader raise IoError {
-  if max_chunk <= 0 {
-    raise io_error(
-      InvalidInput,
-      "MemoryReader::new",
-      message="max_chunk must be positive",
-    )
-  }
-  { data: Core(data), position: 0, max_chunk, }
+  MemoryReader::from_shared(@buffer.SharedBytes::from_bytes(bytes), max_chunk~)
 }
 
 ///|
-/// Create a reader over immutable shared storage without materializing it.
 pub fn MemoryReader::from_shared(
-  data : @buffer.SharedBytes,
-  max_chunk~ : Int32 = 2147483647,
+  input : @buffer.SharedBytes,
+  max_chunk~ : Int32 = 0x7fffffff,
 ) -> MemoryReader raise IoError {
-  if max_chunk <= 0 {
-    raise io_error(
-      InvalidInput,
-      "MemoryReader::from_shared",
-      message="max_chunk must be positive",
-    )
-  }
-  { data: Shared(data), position: 0, max_chunk, }
+  guard max_chunk > 0 else { raise io_error(InvalidInput, "MemoryReader") }
+  { input, pos: 0, max_chunk, }
 }
 
 ///|
-/// Return the number of bytes still available to the reader.
 pub fn MemoryReader::remaining(self : MemoryReader) -> Int32 {
-  self.data.len() - self.position
+  self.input.len() - self.pos
 }
 
 ///|
-pub impl Read for MemoryReader with fn read(self, dst, offset, length) {
-  if offset < 0 || length < 0 || offset > dst.length() - length {
-    raise io_error(
-      InvalidInput,
-      "MemoryReader::read",
-      message="destination range is invalid",
-    )
-  }
-  let count = Int32::min(Int32::min(length, self.remaining()), self.max_chunk)
-  self.data.copy_to(dst, offset, self.position, count)
-  self.position += count
-  count
+fn MemoryReader::take(self : MemoryReader, n : Int32) -> @buffer.SharedBytes {
+  let start = self.pos
+  self.pos += n
+  try! self.input.slice(start, self.pos)
+}
+
+///|
+pub impl Read for MemoryReader with fn read(self, dst, offset, len) {
+  check_range(dst.length(), offset, len, "MemoryReader.read")
+  let n = len.min(self.max_chunk).min(self.remaining())
+  dst.blit_from_bytesview(offset, self.take(n).as_bytes_view())
+  n
+}
+
+///|
+pub impl Read for MemoryReader with fn try_read_shared(self, len) {
+  guard len >= 0 else { raise io_error(InvalidInput, "try_read_shared") }
+  Some(self.take(len.min(self.max_chunk).min(self.remaining())))
 }
 
 ///|
 pub impl Read for MemoryReader with fn take_remaining_shared(self) {
-  let bytes = match self.data {
-    Core(data) => @buffer.SharedBytes::from_bytes(data[self.position:])
-    Shared(data) => shared_range(data, self.position, self.remaining())
-  }
-  self.position = self.data.len()
-  Some(bytes)
+  Some(self.take(self.remaining()))
 }
 
 ///|
-/// An in-memory `Write` implementation with optional short-write behavior.
+pub impl BufRead for MemoryReader with fn fill_buf(self) {
+  self.input.view()[self.pos:self.pos + self.remaining().min(self.max_chunk)]
+}
+
+///|
+pub impl BufRead for MemoryReader with fn consume(self, n) {
+  check_range(self.remaining().min(self.max_chunk), 0, n, "consume")
+  self.pos += n
+}
+
+///|
+pub impl Seek for MemoryReader with fn seek(self, from) {
+  let end = self.input.len().to_int64()
+  let pos = from.resolve(current=self.pos.to_int64(), end~)
+  guard pos <= end else { raise io_error(InvalidInput, "MemoryReader.seek") }
+  self.pos = pos.to_int()
+  pos
+}
+
+///|
 struct MemoryWriter {
-  data : @buffer.BytesMut
+  output : @buffer.BytesMut
   max_chunk : Int32
 }
 
 ///|
-/// Create an empty memory writer.
 pub fn MemoryWriter::new(
-  max_chunk~ : Int32 = 2147483647,
+  max_chunk~ : Int32 = 0x7fffffff,
 ) -> MemoryWriter raise IoError {
-  if max_chunk <= 0 {
-    raise io_error(
-      InvalidInput,
-      "MemoryWriter::new",
-      message="max_chunk must be positive",
-    )
-  }
-  let data = @buffer.BytesMut::new() catch {
-    _ => abort("zero-capacity MemoryWriter construction failed")
-  }
-  { data, max_chunk, }
+  guard max_chunk > 0 else { raise io_error(InvalidInput, "MemoryWriter") }
+  { output: try! @buffer.BytesMut::new(), max_chunk, }
 }
 
 ///|
-/// Return the bytes accepted by the writer as an owned value.
+pub fn MemoryWriter::to_shared_bytes(
+  self : MemoryWriter,
+) -> @buffer.SharedBytes {
+  self.output.freeze()
+}
+
+///|
 pub fn MemoryWriter::to_bytes(self : MemoryWriter) -> Bytes {
   self.to_shared_bytes().to_bytes()
 }
 
 ///|
-/// Return a shared snapshot of bytes accepted by the writer without
-/// materializing them. Later writes detach through copy-on-write.
-pub fn MemoryWriter::to_shared_bytes(
-  self : MemoryWriter,
-) -> @buffer.SharedBytes {
-  self.data.freeze()
+pub impl Write for MemoryWriter with fn write(self, src, offset, len) {
+  check_range(src.length(), offset, len, "MemoryWriter.write")
+  let n = self.max_chunk.min(len)
+  self.output.put_bytes_view(src[offset:offset + n]) catch {
+    _ => raise io_error(OutOfMemory, "MemoryWriter.write")
+  }
+  n
 }
 
 ///|
-pub impl Write for MemoryWriter with fn write_shared(self, source) {
-  let count = Int32::min(self.max_chunk, source.len())
-  let accepted = shared_range(source, 0, count)
-  self.data.put_bytes(accepted) catch {
-    _ => raise io_error(Unsupported, "MemoryWriter::write_shared")
+pub impl Write for MemoryWriter with fn write_shared(self, src) {
+  let n = self.max_chunk.min(src.len())
+  let part = if n == src.len() { src } else { try! src.prefix(n) }
+  self.output.put_bytes(part) catch {
+    _ => raise io_error(OutOfMemory, "write_shared")
   }
-  count
+  n
 }
 
 ///|
-pub impl Write for MemoryWriter with fn write(self, src, offset, length) {
-  if offset < 0 || length < 0 || offset > src.length() - length {
-    raise io_error(
-      InvalidInput,
-      "MemoryWriter::write",
-      message="source range is invalid",
-    )
-  }
-  let count = Int32::min(length, self.max_chunk)
-  self.data.put_bytes_view(src[offset:offset + count]) catch {
-    error =>
-      raise io_error(
-        Backend,
-        "MemoryWriter::write",
-        message=@debug.render(Repr(error)),
-      )
-  }
-  count
-}
-
-///|
-pub impl Write for MemoryWriter with fn flush(_self) {
+pub impl Write for MemoryWriter with fn flush(_) {
   ()
-}
-
-///|
-/// Internal state backing an in-memory byte pipe.
-priv struct MemoryPipeState {
-  data : Array[Byte]
-  mut position : Int32
-  mut writer_closed : Bool
-  mut reader_closed : Bool
-}
-
-///|
-/// Opaque readable endpoint of an in-memory byte pipe.
-struct MemoryPipeReader {
-  state : MemoryPipeState
-}
-
-///|
-/// Opaque writable endpoint of an in-memory byte pipe.
-struct MemoryPipeWriter {
-  state : MemoryPipeState
-}
-
-///|
-/// Namespace used to construct connected in-memory pipe endpoints.
-struct MemoryPipe {}
-
-///|
-/// Create connected in-memory reader and writer endpoints.
-pub fn MemoryPipe::new() -> (MemoryPipeReader, MemoryPipeWriter) {
-  let _marker : MemoryPipe = MemoryPipe::{ }
-  let state : MemoryPipeState = {
-    data: [],
-    position: 0,
-    writer_closed: false,
-    reader_closed: false,
-  }
-  (MemoryPipeReader::{ state, }, MemoryPipeWriter::{ state, })
-}
-
-///|
-pub impl Read for MemoryPipeReader with fn read(
-  self,
-  destination,
-  offset,
-  length,
-) {
-  if self.state.reader_closed {
-    raise io_error(Closed, "MemoryPipeReader::read")
-  }
-  if offset < 0 || length < 0 || offset > destination.length() - length {
-    raise io_error(
-      InvalidInput,
-      "MemoryPipeReader::read",
-      message="destination range is invalid",
-    )
-  }
-  let available = self.state.data.length() - self.state.position
-  if available == 0 {
-    return 0
-  }
-  let count = Int32::min(length, available)
-  for i in 0..<count {
-    destination[offset + i] = self.state.data[self.state.position + i]
-  }
-  BufRead::consume(self, count)
-  count
-}
-
-///|
-pub impl BufRead for MemoryPipeReader with fn fill_buf(self) {
-  if self.state.reader_closed {
-    raise io_error(Closed, "MemoryPipeReader::fill_buf")
-  }
-  self.state.data[self.state.position:]
-}
-
-///|
-pub impl BufRead for MemoryPipeReader with fn consume(self, count) {
-  if self.state.reader_closed {
-    raise io_error(Closed, "MemoryPipeReader::consume")
-  }
-  if count < 0 || count > self.state.data.length() - self.state.position {
-    raise io_error(InvalidInput, "MemoryPipeReader::consume")
-  }
-  self.state.position += count
-  if self.state.position == self.state.data.length() {
-    self.state.data.clear()
-    self.state.position = 0
-  }
-}
-
-///|
-pub impl Write for MemoryPipeWriter with fn write(self, source, offset, length) {
-  if self.state.writer_closed {
-    raise io_error(Closed, "MemoryPipeWriter::write")
-  }
-  if self.state.reader_closed {
-    raise io_error(BrokenPipe, "MemoryPipeWriter::write")
-  }
-  if offset < 0 || length < 0 || offset > source.length() - length {
-    raise io_error(
-      InvalidInput,
-      "MemoryPipeWriter::write",
-      message="source range is invalid",
-    )
-  }
-  for i in 0..<length {
-    self.state.data.push(source[offset + i])
-  }
-  length
-}
-
-///|
-pub impl Write for MemoryPipeWriter with fn flush(_self) {
-  ()
-}
-
-///|
-pub impl Close for MemoryPipeReader with fn close(self) {
-  self.state.reader_closed = true
-}
-
-///|
-pub impl Close for MemoryPipeReader with fn is_closed(self) {
-  self.state.reader_closed
-}
-
-///|
-pub impl Close for MemoryPipeWriter with fn close(self) {
-  self.state.writer_closed = true
-}
-
-///|
-pub impl Close for MemoryPipeWriter with fn is_closed(self) {
-  self.state.writer_closed
 }

@@ -1,0 +1,71 @@
+----
+import {
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+/// Both programs emit hex, decimal and ASCII identifiers. Strip only the
+/// line ending so that Windows and Unix traces can be compared directly.
+async fn lines(tool : String, args : Array[String]) -> Array[StringView] {
+  let result = @process.run(tool, args, stdout=Collect).stdout_text()
+  guard !result.is_empty() else { fail("\{tool} produced no records") }
+  result
+  .trim_end(chars="\r\n")
+  .split("\n")
+  .map(s => s.trim_end(chars="\r"))
+  .to_array()
+}
+
+///|
+async fn compare(dir : String, bench~ : Bool) -> Unit {
+  let pkg = if bench { "bench" } else { "." }
+  let actual = lines("moon", [
+    "-C", dir, "run", pkg, "--target", "native", "--release", "--deny-warn",
+  ])
+  let args = [
+    "run", "--quiet", "--locked", "--manifest-path", "tests/rust/Cargo.toml", "--release",
+  ]
+  if bench {
+    args.append(["--", "bench"])
+  }
+  let expected = lines("cargo", args)
+  guard actual.length() == expected.length() else {
+    fail(
+      "MoonBit emitted \{actual.length()} records, Rust emitted \{expected.length()}",
+    )
+  }
+  for i, line in actual {
+    let reference = expected[i]
+    if bench {
+      guard line.split(" ").to_array() is [name, check, time, "ns"] &&
+        reference.split(" ").to_array()
+        is [other_name, other_check, other_time, "ns"] &&
+        name == other_name &&
+        check == other_check else {
+        fail("benchmark mismatch, MoonBit [\{line}], Rust [\{reference}]")
+      }
+      println(
+        "\{name}  MoonBit \{time} ns  Rust \{other_time} ns  checksum \{check}",
+      )
+    } else if line != reference {
+      fail("record \{i+1} differs, MoonBit [\{line}], Rust [\{reference}]")
+    }
+  }
+  if !bench {
+    println("Matched \{actual.length()} records against Rust")
+  }
+}
+
+///|
+fn main {
+  let dir = @env.args().get(1).unwrap_or("tests/consumer")
+  ignore(
+    @process.run("moon", [
+      "-C", dir, "test", "portable", "--target", "all", "--deny-warn",
+    ]),
+  )
+  compare(dir, bench=false)
+  compare(dir, bench=true)
+}

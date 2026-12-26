@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-exec clang -fsanitize=thread -fno-omit-frame-pointer "$@"

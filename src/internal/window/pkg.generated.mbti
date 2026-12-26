@@ -1,0 +1,33 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/bufferutils/internal/window"
+
+import {
+  "ZSeanYves/bufferutils/buffer",
+}
+
+// Values
+pub fn through(ArrayView[Byte], Byte) -> Int32
+
+// Errors
+
+// Types and methods
+pub struct Window {
+  mut data : FixedArray[Byte]
+  mut start : Int32
+  mut end : Int32
+}
+pub fn Window::append(Self, Bytes, Int32, Int32) -> Unit
+pub fn Window::commit(Self, Int32) -> Unit
+pub fn Window::compact(Self) -> Unit
+pub fn Window::consume(Self, Int32) -> Unit
+pub fn Window::len(Self) -> Int32
+pub fn Window::new(Int32) -> Self
+pub fn Window::read(Self, FixedArray[Byte], Int32, Int32) -> Int32
+pub fn Window::reset(Self) -> Unit
+pub fn Window::spare(Self) -> Int32
+pub fn Window::take(Self) -> @buffer.SharedBytes raise @buffer.BufferError
+pub fn Window::view(Self) -> ArrayView[Byte]
+
+// Type aliases
+
+// Traits

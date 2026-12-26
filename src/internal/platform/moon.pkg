@@ -1,0 +1,14 @@
+import {
+  "ZSeanYves/bufferutils/io",
+}
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/types",
+} for "test"
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "errors.c" ],
+)

@@ -11,11 +11,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct MappedBytes {
-  path : String
-  handle : NativeMappedHandle
-  mut position : Int32
-}
+type MappedBytes
 pub fn MappedBytes::copy_range(Self, Int32, Int32) -> Bytes raise @io.IoError
 pub fn MappedBytes::find_byte(Self, Byte) -> Int32 raise @io.IoError
 pub fn MappedBytes::len(Self) -> Int32
@@ -27,12 +23,7 @@ pub impl @io.Close for MappedBytes
 pub impl @io.Read for MappedBytes
 pub impl @io.Seek for MappedBytes
 
-pub struct NativeFile {
-  path : String
-  handle : NativeFileHandle
-  readable : Bool
-  writable : Bool
-}
+type NativeFile
 pub fn NativeFile::append(String) -> Self raise @io.IoError
 pub fn NativeFile::create(String) -> Self raise @io.IoError
 pub fn NativeFile::open(String, NativeOpenOptions) -> Self raise @io.IoError
@@ -46,11 +37,7 @@ pub impl @io.Read for NativeFile
 pub impl @io.Seek for NativeFile
 pub impl @io.Write for NativeFile
 
-type NativeFileHandle
-
-type NativeMappedHandle
-
-pub struct NativeOpenOptions {
+pub(all) struct NativeOpenOptions {
   read : Bool
   write : Bool
   append : Bool
@@ -66,23 +53,14 @@ pub fn NativeOpenOptions::write_append() -> Self
 pub fn NativeOpenOptions::write_create_new() -> Self
 pub fn NativeOpenOptions::write_truncate() -> Self
 
-type NativeSocketHandle
-
-pub struct NativeTcpListener {
-  host : String
-  handle : NativeSocketHandle
-}
+type NativeTcpListener
 pub fn NativeTcpListener::accept(Self) -> NativeTcpStream raise @io.IoError
 pub fn NativeTcpListener::bind(String, Int32) -> Self raise @io.IoError
 pub fn NativeTcpListener::local_addr(Self) -> SocketAddress raise @io.IoError
 pub fn NativeTcpListener::local_port(Self) -> Int32 raise @io.IoError
 pub impl @io.Close for NativeTcpListener
 
-pub struct NativeTcpStream {
-  host : String
-  port : Int32
-  handle : NativeSocketHandle
-}
+type NativeTcpStream
 pub fn NativeTcpStream::connect(String, Int32) -> Self raise @io.IoError
 pub fn NativeTcpStream::local_addr(Self) -> SocketAddress raise @io.IoError
 pub fn NativeTcpStream::local_port(Self) -> Int32 raise @io.IoError

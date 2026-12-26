@@ -1,0 +1,46 @@
+----
+import {
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+fn main {
+  let report = @process.Cmd("moon", ["coverage", "report", "-f", "full_summary"])
+    .run(stdout=Collect)
+    .stdout_text()
+  let scores : Map[String, (Int32, Int32)] = Map([])
+  for line in report.split("\n") {
+    guard line.split_once(": ") is Some((path, score)) &&
+      path.has_prefix("src/") else {
+      continue
+    }
+    let pkg = path.split("/").to_array()[1].to_owned()
+    guard score.split_once("/") is Some((passed, total)) else {
+      fail("invalid coverage score \{score}")
+    }
+    let (hits, points) = scores.get(pkg).unwrap_or((0, 0))
+    scores[pkg] = (
+      hits + @string.parse_int(passed),
+      points + @string.parse_int(total.trim()),
+    )
+  }
+  let mut all_hits = 0
+  let mut all_points = 0
+  for pkg in ["buffer", "io", "async_io", "native", "internal"] {
+    guard scores.get(pkg) is Some((hits, points)) && points > 0 else {
+      fail("missing coverage for \{pkg}")
+    }
+    println("\{pkg}  \{hits}/\{points}")
+    if 100 * hits < 90 * points {
+      fail("\{pkg} coverage below 90%")
+    }
+    all_hits += hits
+    all_points += points
+  }
+  println("total  \{all_hits}/\{all_points}")
+  if 100 * all_hits < 95 * all_points {
+    fail("overall coverage below 95%")
+  }
+}

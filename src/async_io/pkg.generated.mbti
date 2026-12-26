@@ -4,14 +4,13 @@ package "ZSeanYves/bufferutils/async_io"
 import {
   "ZSeanYves/bufferutils/buffer",
   "ZSeanYves/bufferutils/io",
-  "moonbitlang/core/async/aqueue",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/debug",
 }
 
 // Values
-pub async fn[R : AsyncRead, W : AsyncWrite] copy(R, W, buffer_size? : Int32) -> Int64
+pub async fn[R : AsyncRead, W : AsyncWrite] copy(R, W, buffer_size? : Int32, on_progress? : (CopyProgress) -> Unit) -> Int64
 
 pub async fn[A : AsyncRead + AsyncWrite, B : AsyncRead + AsyncWrite] copy_bidirectional(A, B) -> (Int64, Int64)
 
@@ -38,17 +37,14 @@ pub async fn[W : AsyncWrite] write_shared(W, @buffer.SharedBytes, offset? : Int3
 // Errors
 
 // Types and methods
-pub struct AsyncBufReader[R] {
-  inner : R
-  buffer : FixedArray[Byte]
-  mut start : Int32
-  mut end : Int32
-}
+type AsyncBufReader[R]
 pub fn[R] AsyncBufReader::buffered_len(Self[R]) -> Int32
-pub fn[R] AsyncBufReader::get_mut(Self[R]) -> R
+pub fn[R] AsyncBufReader::capacity(Self[R]) -> Int32
+#alias(get_mut)
+#alias(into_inner)
 pub fn[R] AsyncBufReader::get_ref(Self[R]) -> R
-pub fn[R] AsyncBufReader::into_inner(Self[R]) -> R
 pub fn[R] AsyncBufReader::into_parts(Self[R]) -> (R, Bytes)
+pub fn[R] AsyncBufReader::into_shared_parts(Self[R]) -> (R, @buffer.SharedBytes) raise @buffer.BufferError
 pub fn[R] AsyncBufReader::lines(Self[R]) -> AsyncLines[R]
 pub fn[R] AsyncBufReader::new(R, capacity? : Int32) -> Self[R] raise @io.IoError
 pub fn[R] AsyncBufReader::split(Self[R], Byte) -> AsyncSplit[R]
@@ -56,127 +52,79 @@ pub impl[R : AsyncRead] AsyncBufRead for AsyncBufReader[R]
 pub impl[R : AsyncRead] AsyncRead for AsyncBufReader[R]
 pub impl[R : AsyncSeek] AsyncSeek for AsyncBufReader[R]
 
-pub struct AsyncBufStream[R, W] {
-  reader : AsyncBufReader[R]
-  writer : AsyncBufWriter[W]
-}
+type AsyncBufStream[R, W]
 pub fn[R, W] AsyncBufStream::into_parts(Self[R, W]) -> (AsyncBufReader[R], AsyncBufWriter[W])
 pub fn[R, W] AsyncBufStream::new(R, W, capacity? : Int32) -> Self[R, W] raise @io.IoError
 pub impl[R : AsyncRead, W] AsyncBufRead for AsyncBufStream[R, W]
 pub impl[R : AsyncRead, W] AsyncRead for AsyncBufStream[R, W]
 pub impl[R, W : AsyncWrite] AsyncWrite for AsyncBufStream[R, W]
 
-pub struct AsyncBufWriter[W] {
-  inner : W
-  buffer : FixedArray[Byte]
-  mut start : Int32
-  mut end : Int32
-  capacity : Int32
-}
+type AsyncBufWriter[W]
 pub fn[W] AsyncBufWriter::buffered_len(Self[W]) -> Int32
+pub fn[W] AsyncBufWriter::capacity(Self[W]) -> Int32
 pub async fn[W : AsyncWrite] AsyncBufWriter::finish(Self[W]) -> W
-pub fn[W] AsyncBufWriter::get_mut(Self[W]) -> W
+#alias(get_mut)
 pub fn[W] AsyncBufWriter::get_ref(Self[W]) -> W
 pub fn[W] AsyncBufWriter::into_parts(Self[W]) -> (W, @buffer.SharedBytes) raise @buffer.BufferError
 pub fn[W] AsyncBufWriter::new(W, capacity? : Int32) -> Self[W] raise @io.IoError
 pub impl[W : AsyncWrite + AsyncSeek] AsyncSeek for AsyncBufWriter[W]
 pub impl[W : AsyncWrite] AsyncWrite for AsyncBufWriter[W]
 
-pub struct AsyncChain[A, B] {
-  first : A
-  second : B
-  mut first_done : Bool
-}
+type AsyncChain[A, B]
+pub fn[A, B] AsyncChain::into_parts(Self[A, B]) -> (A, B)
 pub fn[A, B] AsyncChain::new(A, B) -> Self[A, B]
 pub impl[A : AsyncRead, B : AsyncRead] AsyncRead for AsyncChain[A, B]
 
-pub struct AsyncDuplexStream {
-  incoming : @aqueue.Queue[@buffer.SharedBytes]
-  outgoing : @aqueue.Queue[@buffer.SharedBytes]
-  capacity : Int32
-  mut pending : @buffer.SharedBytes
-  mut read_closed : Bool
-  mut write_closed : Bool
-}
+type AsyncDuplexStream
 pub fn AsyncDuplexStream::capacity(Self) -> Int32
 pub async fn AsyncDuplexStream::read_shared(Self, max_len? : Int32) -> @buffer.SharedBytes
 pub impl AsyncClose for AsyncDuplexStream
 pub impl AsyncRead for AsyncDuplexStream
 pub impl AsyncWrite for AsyncDuplexStream
 
-pub struct AsyncFile {
-  file : @fs.File
-  mut position : Int64
-  mut closed : Bool
-}
+type AsyncFile
 pub async fn AsyncFile::create(StringView) -> Self
 pub async fn AsyncFile::open_read(StringView) -> Self
+pub async fn AsyncFile::sync(Self, only_data? : Bool) -> Unit
 pub impl AsyncClose for AsyncFile
 pub impl AsyncRead for AsyncFile
 pub impl AsyncSeek for AsyncFile
 pub impl AsyncWrite for AsyncFile
 
-pub struct AsyncLines[R] {
-  reader : AsyncBufReader[R]
-}
+type AsyncLines[R]
 pub fn[R] AsyncLines::into_inner(Self[R]) -> AsyncBufReader[R]
 pub async fn[R : AsyncRead] AsyncLines::next(Self[R]) -> String?
 
-pub struct AsyncMemoryReader {
-  data : @buffer.SharedBytes
-  mut position : Int32
-  mut closed : Bool
-}
+type AsyncMemoryReader
 pub fn AsyncMemoryReader::new(BytesView) -> Self
 pub impl AsyncClose for AsyncMemoryReader
 pub impl AsyncRead for AsyncMemoryReader
 pub impl AsyncSeek for AsyncMemoryReader
 
-pub struct AsyncMemoryWriter {
-  data : @buffer.BytesMut
-  mut closed : Bool
-}
+type AsyncMemoryWriter
 pub fn AsyncMemoryWriter::new() -> Self
 pub fn AsyncMemoryWriter::to_bytes(Self) -> Bytes
 pub fn AsyncMemoryWriter::to_shared_bytes(Self) -> @buffer.SharedBytes
 pub impl AsyncClose for AsyncMemoryWriter
 pub impl AsyncWrite for AsyncMemoryWriter
 
-#derive(Eq, @debug.Debug)
-pub(all) enum AsyncSeekFrom {
-  Start(Int64)
-  Current(Int64)
-  End(Int64)
-}
-
-pub struct AsyncSplit[R] {
-  reader : AsyncBufReader[R]
-  delimiter : Byte
-}
+type AsyncSplit[R]
 pub fn[R] AsyncSplit::into_inner(Self[R]) -> AsyncBufReader[R]
 pub async fn[R : AsyncRead] AsyncSplit::next(Self[R]) -> Bytes?
 
-pub struct AsyncTake[R] {
-  inner : R
-  mut remaining : Int64
-}
+type AsyncTake[R]
+pub fn[R] AsyncTake::into_inner(Self[R]) -> R
 pub fn[R] AsyncTake::new(R, Int64) -> Self[R] raise @io.IoError
 pub fn[R] AsyncTake::remaining(Self[R]) -> Int64
 pub impl[R : AsyncRead] AsyncRead for AsyncTake[R]
 
-pub struct AsyncTcpListener {
-  server : @socket.TcpServer
-  mut closed : Bool
-}
+type AsyncTcpListener
 pub async fn AsyncTcpListener::accept(Self) -> AsyncTcpStream
 pub async fn AsyncTcpListener::bind(String) -> Self
 pub fn AsyncTcpListener::local_port(Self) -> Int32
 pub impl AsyncClose for AsyncTcpListener
 
-pub struct AsyncTcpStream {
-  stream : @socket.Tcp
-  mut closed : Bool
-}
+type AsyncTcpStream
 pub async fn AsyncTcpStream::connect(StringView, Int32) -> Self
 pub impl AsyncClose for AsyncTcpStream
 pub impl AsyncRead for AsyncTcpStream
@@ -188,6 +136,7 @@ pub(all) struct CopyProgress {
 }
 
 // Type aliases
+pub using @io {type SeekFrom as AsyncSeekFrom}
 
 // Traits
 pub(open) trait AsyncBufRead : AsyncRead {
@@ -213,18 +162,18 @@ pub(open) trait AsyncRead {
   async fn read_i8(Self) -> Int32 = _
   async fn read_u16_be(Self) -> UInt16 = _
   async fn read_u16_le(Self) -> UInt16 = _
-  async fn read_i16_be(Self) -> Int16 = _
-  async fn read_i16_le(Self) -> Int16 = _
   async fn read_u32_be(Self) -> UInt32 = _
   async fn read_u32_le(Self) -> UInt32 = _
-  async fn read_i32_be(Self) -> Int32 = _
-  async fn read_i32_le(Self) -> Int32 = _
-  async fn read_f32_be(Self) -> Float = _
-  async fn read_f32_le(Self) -> Float = _
   async fn read_u64_be(Self) -> UInt64 = _
   async fn read_u64_le(Self) -> UInt64 = _
+  async fn read_i16_be(Self) -> Int16 = _
+  async fn read_i16_le(Self) -> Int16 = _
+  async fn read_i32_be(Self) -> Int32 = _
+  async fn read_i32_le(Self) -> Int32 = _
   async fn read_i64_be(Self) -> Int64 = _
   async fn read_i64_le(Self) -> Int64 = _
+  async fn read_f32_be(Self) -> Float = _
+  async fn read_f32_le(Self) -> Float = _
   async fn read_f64_be(Self) -> Double = _
   async fn read_f64_le(Self) -> Double = _
 }
@@ -232,7 +181,7 @@ pub impl AsyncRead for @fs.File
 pub impl AsyncRead for @socket.Tcp
 
 pub(open) trait AsyncSeek {
-  async fn seek(Self, AsyncSeekFrom) -> Int64
+  async fn seek(Self, @io.SeekFrom) -> Int64
   async fn stream_position(Self) -> Int64 = _
   async fn rewind(Self) -> Unit = _
 }
@@ -240,27 +189,28 @@ pub(open) trait AsyncSeek {
 pub(open) trait AsyncWrite {
   async fn write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32
   fn poll_write(Self, Bytes, offset~ : Int32, len~ : Int32) -> Int32? raise = _
-  fn poll_write_shared(Self, @buffer.SharedBytes) -> Int32? raise = _
   async fn write_shared(Self, @buffer.SharedBytes) -> Int32 = _
+  fn poll_write_shared(Self, @buffer.SharedBytes) -> Int32? raise = _
+  fn is_write_cancel_safe(Self) -> Bool = _
+  async fn write_all(Self, Bytes, offset? : Int32, len? : Int32) -> Unit = _
   async fn flush(Self) -> Unit
   async fn shutdown(Self) -> Unit = _
-  async fn write_all(Self, Bytes, offset? : Int32, len? : Int32) -> Unit = _
   async fn write_u8(Self, Byte) -> Unit = _
   async fn write_i8(Self, Int32) -> Unit = _
   async fn write_u16_be(Self, UInt16) -> Unit = _
   async fn write_u16_le(Self, UInt16) -> Unit = _
-  async fn write_i16_be(Self, Int16) -> Unit = _
-  async fn write_i16_le(Self, Int16) -> Unit = _
   async fn write_u32_be(Self, UInt32) -> Unit = _
   async fn write_u32_le(Self, UInt32) -> Unit = _
-  async fn write_i32_be(Self, Int32) -> Unit = _
-  async fn write_i32_le(Self, Int32) -> Unit = _
-  async fn write_f32_be(Self, Float) -> Unit = _
-  async fn write_f32_le(Self, Float) -> Unit = _
   async fn write_u64_be(Self, UInt64) -> Unit = _
   async fn write_u64_le(Self, UInt64) -> Unit = _
+  async fn write_i16_be(Self, Int16) -> Unit = _
+  async fn write_i16_le(Self, Int16) -> Unit = _
+  async fn write_i32_be(Self, Int32) -> Unit = _
+  async fn write_i32_le(Self, Int32) -> Unit = _
   async fn write_i64_be(Self, Int64) -> Unit = _
   async fn write_i64_le(Self, Int64) -> Unit = _
+  async fn write_f32_be(Self, Float) -> Unit = _
+  async fn write_f32_le(Self, Float) -> Unit = _
   async fn write_f64_be(Self, Double) -> Unit = _
   async fn write_f64_le(Self, Double) -> Unit = _
 }

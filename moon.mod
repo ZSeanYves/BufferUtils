@@ -1,21 +1,17 @@
 name = "ZSeanYves/bufferutils"
 
-version = "0.40.0-rc.3"
+version = "0.40.0"
 
-readme = "README.md"
-
-repository = "https://github.com/ZSeanYves/BufferUtils.git"
-
-license = "Apache-2.0"
-
-keywords = [ "zero-copy", "buffer", "bytes", "reader", "writer", "io" ]
-
-description = "Zero-copy shared byte buffers with high-performance synchronous, native, and async I/O for MoonBit."
+source = "src"
 
 preferred_target = "native"
 
-import {
-  "moonbitlang/x@0.5.10",
-}
+readme = "README.md"
 
-source = "src"
+license = "Apache-2.0"
+
+repository = "https://github.com/ZSeanYves/BufferUtils.git"
+
+description = "Shared byte ranges, copy-on-write buffers, and synchronous and asynchronous I/O for MoonBit."
+
+keywords = [ "bytes", "buffer", "io", "async", "zero-copy" ]

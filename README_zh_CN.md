@@ -1,125 +1,98 @@
 # BufferUtils
 
-BufferUtils 是面向 MoonBit 的 pre-1.0 共享不可变字节范围、COW 可变缓冲区和
-可组合同步/异步流式 I/O 基础库。0.40 有意直接破坏 0.37 源码 API，不提供弃用
-兼容层。
+[English](README.md) · [API 文档](https://mooncakes.io/docs/ZSeanYves/bufferutils) · [跨平台 CI](https://github.com/ZSeanYves/BufferUtils/actions/workflows/ci.yml)
 
-当前源码版本为 `0.40.0-rc.3`。本仓库不会自动执行发布、打 tag 或创建
-GitHub Release。
+用 MoonBit 编解码二进制数据，解析分段到达的消息，在内存、文件和套接字之间传送字节。库只依赖 MoonBit Core，原生 I/O 直接调用操作系统。
 
-本候选版使用 `moonbitlang/core/async`，流式复制进度改为 `Int64`。
-升级前请核对[迁移指南](docs/MIGRATION.md)和 [rc.3 审计](docs/RC3.md)。
-Mooncakes 上的 0.37.0 不包含本轮修复。
-
-## 包职责
-
-| 包 | 对外职责 | 目标 |
+| 包路径前缀为 `ZSeanYves/bufferutils/` | 适合场景 | 后端 |
 | --- | --- | --- |
-| `buffer` | `SharedBytes`、`BytesMut`、`Buf`/`BufMut` 和范围操作 | native、JS、Wasm、Wasm GC |
-| `io` | 可失败的同步 I/O trait、缓冲、seek 和 adapter | native、JS、Wasm、Wasm GC |
-| `async_io` | 支持取消的异步 trait、缓冲、duplex 和 copy | native |
-| `native` | 阻塞文件、TCP、mmap 和结构化 socket 地址 | native |
+| `buffer` | 共享字节、可写缓冲区、读游标、大小端编解码、分段输入 | Native、JS、Wasm、Wasm GC |
+| `io` | 同步读写、定位、缓冲、按行或分隔符读取、流适配 | Native、JS、Wasm、Wasm GC |
+| `async_io` | Core 异步文件和 TCP、按字节限流的双工流、双向转发 | Native |
+| `native` | 阻塞文件和 TCP、向量读写、只读文件映射 | Native |
 
-正式维护的 MoonBit 包全部位于 `src/`；由于 `moon.mod` 将 `src` 设为模块源根，
-对外导入名仍保持为 `ZSeanYves/bufferutils/{buffer,io,async_io,native}`。根目录
-`bench/` 只保留 Rust 对照工程和已提交的基线数据；MoonBit benchmark 入口为
-`src/bench` 和 `src/bench_async`。
+## 解析分段到达的消息
 
-默认使用可移植的 `buffer`/`io`。`native` 是明确的操作系统边界，只能用于
-`native` 目标。
-
-## 最小示例
+在模块目录执行 `moon add ZSeanYves/bufferutils@0.40.0`。把示例保存为 `frame_test.mbt`，在 `moon.pkg` 里添加以下导入。在应用源码中使用时去掉 `for "test"`。
 
 ```moonbit
-let mutable = @buffer.BytesMut::new(capacity=32)
-mutable.put_u16_be(0x1234U.to_uint16())
-mutable.put_utf8("MoonBit")
-let bytes = mutable.freeze()
-let prefix = bytes.slice(0, 2)
-let cursor = bytes.cursor()
-let value = cursor.get_u16_be()
+import {
+  "ZSeanYves/bufferutils/buffer",
+  "ZSeanYves/bufferutils/io",
+} for "test"
 ```
 
-`SharedBytes::from_fixed_array` 会复制指定范围。只有调用者独占 backing 且
-能保证后续不再修改源数组时，才可使用不安全的
-`unsafe_adopt_fixed_array`。`SharedBytes` 本身不可变；`clone`、`slice`、
-`split_at` 和 `freeze` 共享存储，消费式读取请显式调用 `bytes.cursor()`。
-`SharedBytesSplit::prefix` 和 `suffix` 返回分割范围，不会为了返回二元组而分配。
-可变别名写入时通过 COW 分离。
+下面的消息由两字节大端长度和 UTF-8 正文组成。长度字段被拆到两个独立的数据包里，解码器可以跨包读取这个字段，无需先合并整条消息。
 
-同步 `BufReader::lines` 和 `split` 是惰性游标：
+```mbt
+test "解析分段到达的消息" {
+  let out = @buffer.BytesMut::new(max_capacity=1024)
+  out.put_u16_be(6U.to_uint16())
+  out.put_utf8("月亮")
+  let frame = out.freeze()
+  out.clear()
+  out.put_utf8("next")
 
-```moonbit
-let reader = @io.BufReader::new(@io.MemoryReader::new(b"one\ntwo\n"))
-let lines = reader.lines()
-while lines.next() is Some(line) {
-  process(line)
+  let packets = @buffer.SegmentedBuf::new()
+  let bytes = frame.as_bytes_view()
+  packets.push(@buffer.SharedBytes::copy_from_bytes(bytes[:1]))
+  packets.push(@buffer.SharedBytes::copy_from_bytes(bytes[1:]))
+  let n = @buffer.Buf::get_u16_be(packets).to_int()
+  let input = @io.BufReaderAdapter::new(packets)
+  let payload = @io.Take::new(input, n.to_int64())
+  assert_eq(@io.read_to_string(payload), "月亮")
+  assert_eq(out.freeze().to_bytes(), b"next")
 }
 ```
 
-同步负载不需要物化为 `Array` 或 Core `Bytes` 时，可以保持共享所有权：
+`Take` 只限制最多能读多少字节。如果协议要求长度必须满足，使用 `read_exact_fixed` 捕获提前结束的输入。解析外部数据时，先按协议限制长度，再分配内存。一直读到 EOF 或分隔符的操作会持续累积数据。
 
-```moonbit
-let bytes = @io.read_to_shared_bytes(reader)
-@io.write_all_shared(writer, bytes)
+## 数据归属与开销
+
+缓冲区接口参考了 [Rust bytes](https://docs.rs/bytes/latest/bytes/)。MoonBit 允许多个变量指向同一个可变对象。需要独立快照时调用 `freeze()`，需要分别修改两段数据时调用 `split_to` 或 `split_off`。这些操作共享原分配，后续写入时才分离需要保留的数据。
+
+- `SharedBytes::from_bytes`、`slice(start, end)` 和 `split_at` 共享底层存储。索引相对当前片段，区间左闭右开。小片段也会保留整个原分配，且 `BytesView::data()` 可以访问父数组。用 `to_bytes()` 取得紧凑的值，或用 `copy_from_bytes` 明确要求独立副本。
+- `BytesMut::view()` 借用到下次修改，`fill_buf()` 借用到下次操作同一读取器。可写回调使用临时存储，保留下来的可变视图不会改写后续快照。
+- `capacity()` 包含已预留的空间。只有追加时可以免分配，`try_reclaim(n)` 才返回真。`max_capacity` 限制逻辑长度。使用 `unsafe_adopt_fixed_array` 时，调用方必须放弃对整个数组的**所有可写引用**。
+- 标量读取失败或 `get_utf8` 遇到非法编码时，游标保持原位。流式 `lines()` 已经消耗出错的那一行，可以接着处理下一行。
+
+## 短读写和出错恢复
+
+与 [std::io::Read](https://doc.rust-lang.org/std/io/trait.Read.html) 类似，单次读写可以只完成一部分。非空读取返回零通常表示 EOF。同步 `MemoryPipe` 暂时无数据时也返回零，写入后可以再读。需要等待和背压时使用 `duplex`。
+
+- `@io.copy` 由调用方决定何时刷新，`@async_io.copy` 在成功返回前刷新。默认块大小为 8192 字节，两者都用 `Int64` 统计已复制字节。
+- `IoError::details()` 提供错误类别、操作、路径、系统错误码和进度。复制出错时，进度按目的端已接收的字节计算。源端可能已经多读，直接从头重试可能重复写入。
+- `BufWriter` 排空失败后只保留未写出的后缀。可以用 `flush` 重试，或用 `into_parts` 取回后缀。结束写入时显式调用 `finish`。读取器的 `into_shared_parts` 可同时交还底层来源和预读数据。同一缓冲方向应由一个调用方驱动。
+- 自定义读写方法应返回范围内的计数，发生错误时应未传输任何字节。借用的缓冲区不能留到调用结束后，只有共享写入允许保留输入。轮询返回 `None` 时不得传输数据。完整读写会重试零进度的 `Interrupted`，非空写入停滞则报 `WriteZero`。
+
+## 原生异步 I/O
+
+在测试导入列表中同时加入 `"ZSeanYves/bufferutils/async_io"` 和 `"moonbitlang/core/async"`。在 `moon.pkg` 中设置 `supported_targets = "native"`，用 `moon test --target native` 运行示例。
+
+```mbt
+async test "读到 EOF 后仍可回复" {
+  let (client, server) = @async_io.duplex(capacity=4)
+  @async_io.write_all(client, b"ping")
+  @async_io.AsyncWrite::shutdown(client)
+  assert_eq(@async_io.read_to_end(server), b"ping")
+  @async_io.write_all(server, b"pong")
+  @async_io.AsyncWrite::shutdown(server)
+  assert_eq(@async_io.read_to_end(client), b"pong")
+}
 ```
 
-原有 `read_to_end` 与 `write_all_bytes` API 保持可用。
+与 [Tokio duplex](https://docs.rs/tokio/latest/tokio/io/fn.duplex.html) 一样，容量按**每个方向未读的字节数**计算。读走多少，写入端就重新获得多少空间。一次要写的数据超过剩余容量时，需要对端并发读取。`copy_bidirectional` 在一侧读到 EOF 后只关闭对端的写方向，反向仍可继续传输。
 
-异步包也提供不改变必需 trait 方法的增量共享所有权路径：
+取消 `AsyncLines` 或 `AsyncSplit` 的 `next` 后，继续使用同一个迭代器即可保留未完成的记录。`AsyncBufWriter` 会在下一次等待前扣除已写出的前缀。允许安全取消的写入在背压下可以中断，此时 `copy` 可能已从来源取走尚未写出的输入。其他写入器会先完成当前块，再响应取消，因此取消可能延迟。只有取消等待中的写入能保证零字节提交时，才应让 `is_write_cancel_safe` 返回真。
 
-```moonbit
-let bytes = @async_io.read_to_shared_bytes(reader)
-@async_io.write_all_shared(writer, bytes)
-```
+## 文件与映射
 
-在 native 上，`SharedBytes::from_bytes(view)` 直接保留不可变 Core 字节。
-异步内存读取器、双工队列和新建的内存写入器可通过 `copy` 和
-`to_shared_bytes()` 传递同一存储的连续范围，全程无需复制载荷。
-小切片也会延长整块存储的寿命。需要 Core `Bytes` 时可用 `read_to_end`，
-处理大文件时建议使用流式 `copy` 或 `copy_file`。
+`@async_io.AsyncFile` 串行更新文件偏移，刷新时会同步到存储设备。`copy_file` 在截断目标前比较两个已打开文件的身份，可以识别指向同一文件的链接。它直接覆盖目标，失败或取消时可能只写入一部分。
 
-阻塞文件和 TCP 流可通过 `write_mapped` 直接写出映射范围，省去中间数组，
-调用方需处理短写。常规文件和网络复制仍使用有界缓冲区。详见[复制边界](docs/ARCHITECTURE.md)。
+`@native.NativeFile` 提供阻塞操作。需要持久化时调用 `sync_data` 或 `sync_all`，并用 `@io.Close::close` 检查关闭错误。向量读取请提供互不重叠的目标区间。Windows 文件每次处理一个非空片段，三套系统的 TCP 都支持向量读写。
 
-## API 约定
+`@native.MappedBytes` 支持最大 2,147,483,647 字节的普通文件。`slice(start, length)` 的第二个参数为长度，每个视图有独立游标，关闭父视图后子视图仍然有效。`write_mapped` 可能短写，不会推进映射游标。**所有视图关闭前，务必保持映射文件不变。** 外部截断可能导致进程崩溃。无法保证文件稳定时请先复制数据。
 
-`pkg.generated.mbti` 是唯一权威的公开接口。命名统一为：方法和字段使用
-lower snake case，类型使用 PascalCase，异步对应物使用 `Async` 前缀，操作系统
-资源使用 `Native` 前缀。`get_ref`/`get_mut` 借用包装值，`into_inner` 消费
-包装器。view 只保证在所属对象的下一次操作前有效。
+## 开发与验证
 
-每个包只保留一个规范接口文件；编号或编辑器生成的备份会被仓库卫生检查拒绝。
-`buffer`、`io`、`async_io` 和 `native` 是四个兼容性包；examples 与 benchmark
-仅是非核心的可执行产物。
-
-内存、I/O 和 native 的计数器只是测试与 benchmark 的诊断钩子，不是同步原语或
-正确性状态。`examples` 包属于可执行文档，不纳入四个核心包的兼容承诺。
-
-0.40 的稳定范围包括可表达的 8/16/32/64 位整数和浮点 typed helpers、短读写与
-错误合同、惰性游标、vectored fallback、buffer 恢复、有界内存 duplex 以及
-native close 安全。TLS、压缩、UDP、codec 框架、io_uring、Rust 所有权等价、
-u128/i128 和未初始化内存接口不在本版本范围内。
-
-## 验证与证据
-
-```bash
-moon fmt --check
-moon info --target all
-scripts/normalize_interfaces
-git diff --exit-code
-moon check --target all --deny-warn
-moon test --target all --deny-warn
-moon doc --frozen
-scripts/check_repository_hygiene
-scripts/check_api_surface
-scripts/check_critical_contracts
-```
-
-CI 还要求总体覆盖率至少 95%，四个核心包各至少 90%，并执行 sanitizer 并发
-检查、benchmark 结构计数和逐 case MoonBit/Rust 回归门禁。这些门禁不承诺
-MoonBit 吞吐绝对追平 Rust。
-
-请先阅读[文档索引](docs/README.md)。其中依次包含[架构与合同](docs/ARCHITECTURE.md)、
-[分阶段维护计划](docs/MAINTENANCE_PLAN_0.40.md)、[可复现性能证据](docs/PERFORMANCE.md)、
-[合并迁移指南](docs/MIGRATION.md)以及[人工发布流程](docs/RELEASE.md)。
+[Rust 对照、基准、覆盖率与原生并发测试](https://github.com/ZSeanYves/BufferUtils/blob/main/tests/README.md) · [Apache 2.0 许可证](LICENSE)

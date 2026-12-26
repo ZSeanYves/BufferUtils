@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/bufferutils/internal/platform"
+
+import {
+  "ZSeanYves/bufferutils/io",
+}
+
+// Values
+pub fn check_name(StringView, String) -> Unit raise @io.IoError
+
+pub fn check_port(Int32) -> Unit raise @io.IoError
+
+pub fn error(String, Int32, path? : String) -> @io.IoError
+
+pub fn kind(Int32) -> @io.IoErrorKind
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

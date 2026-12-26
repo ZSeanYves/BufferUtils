@@ -1,5 +1,6 @@
 import {
   "ZSeanYves/bufferutils/buffer",
+  "ZSeanYves/bufferutils/internal/window",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/utf8",
 }

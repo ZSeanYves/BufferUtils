@@ -1,19 +1,17 @@
 import {
   "ZSeanYves/bufferutils/io",
+  "ZSeanYves/bufferutils/internal/platform",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/debug",
 }
 
 import {
-  "moonbitlang/x/fs",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
 } for "test"
-
-import {
-  "moonbitlang/x/fs",
-} for "wbtest"
 
 supported_targets = "native"
 
 options(
-  "native-stub": [ "native.c" ],
+  "native-stub": [ "handle.c", "file.c", "tcp.c", "transfer.c", "mapping.c" ],
 )

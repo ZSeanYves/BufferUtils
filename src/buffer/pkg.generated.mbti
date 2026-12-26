@@ -17,29 +17,22 @@ pub suberror BufferError {
 }
 
 // Types and methods
-pub struct BufChain[A, B] {
-  first : A
-  second : B
-}
+type BufChain[A, B]
 pub fn[A, B] BufChain::into_parts(Self[A, B]) -> (A, B)
 pub fn[A, B] BufChain::new(A, B) -> Self[A, B]
 pub impl[A : Buf, B : Buf] Buf for BufChain[A, B]
 
-pub struct BufTake[B] {
-  inner : B
-  mut limit : Int32
-}
+type BufTake[B]
 pub fn[B] BufTake::into_inner(Self[B]) -> B
-pub fn[B : Buf] BufTake::limit(Self[B]) -> Int32
+pub fn[B] BufTake::limit(Self[B]) -> Int32
 pub fn[B] BufTake::new(B, Int32) -> Self[B] raise BufferError
 pub impl[B : Buf] Buf for BufTake[B]
 
-pub struct BytesCursor {
-  bytes : SharedBytes
-  mut position : Int32
-}
+type BytesCursor
 pub fn BytesCursor::advance(Self, Int32) -> Unit raise BufferError
+pub fn BytesCursor::chunk(Self) -> SharedBytes
 pub fn BytesCursor::copy_to(Self, MutArrayView[Byte]) -> Int32
+pub fn BytesCursor::copy_to_bytes(Self, Int32) -> SharedBytes raise BufferError
 pub fn BytesCursor::copy_to_fixed(Self, FixedArray[Byte], Int32, Int32) -> Int32 raise BufferError
 pub fn BytesCursor::get_f32_be(Self) -> Float raise BufferError
 pub fn BytesCursor::get_f32_le(Self) -> Float raise BufferError
@@ -60,6 +53,7 @@ pub fn BytesCursor::get_u64_be(Self) -> UInt64 raise BufferError
 pub fn BytesCursor::get_u64_le(Self) -> UInt64 raise BufferError
 pub fn BytesCursor::get_u8(Self) -> Byte raise BufferError
 pub fn BytesCursor::get_utf8(Self, Int32) -> String raise BufferError
+pub fn BytesCursor::has_remaining(Self) -> Bool
 pub fn BytesCursor::into_remaining(Self) -> SharedBytes
 pub fn BytesCursor::is_empty(Self) -> Bool
 pub fn BytesCursor::new(SharedBytes) -> Self
@@ -69,14 +63,12 @@ pub fn BytesCursor::remaining_bytes(Self) -> SharedBytes
 pub fn BytesCursor::split_to(Self, Int32) -> SharedBytes raise BufferError
 pub impl Buf for BytesCursor
 
-pub struct BytesMut {
-  mut storage : SharedStorage
-  mut start : Int32
-  mut end : Int32
-  max_capacity : Int32
-}
+type BytesMut
+pub fn BytesMut::advance(Self, Int32) -> Unit raise BufferError
 pub fn BytesMut::capacity(Self) -> Int32
 pub fn BytesMut::clear(Self) -> Unit
+pub fn BytesMut::copy_to(Self, MutArrayView[Byte]) -> Int32
+pub fn BytesMut::copy_to_bytes(Self, Int32) -> SharedBytes raise BufferError
 pub fn BytesMut::extend_from_within(Self, Int32, Int32) -> Unit raise BufferError
 pub fn BytesMut::freeze(Self) -> SharedBytes
 pub fn BytesMut::from_array(ArrayView[Byte], max_capacity? : Int32) -> Self raise BufferError
@@ -105,6 +97,7 @@ pub fn BytesMut::put_u32_be(Self, UInt32) -> Unit raise BufferError
 pub fn BytesMut::put_u32_le(Self, UInt32) -> Unit raise BufferError
 pub fn BytesMut::put_u64_be(Self, UInt64) -> Unit raise BufferError
 pub fn BytesMut::put_u64_le(Self, UInt64) -> Unit raise BufferError
+pub fn BytesMut::put_u8(Self, Byte) -> Unit raise BufferError
 pub fn BytesMut::put_utf8(Self, StringView) -> Unit raise BufferError
 pub fn BytesMut::remaining_mut(Self) -> Int32
 pub fn BytesMut::reserve(Self, Int32) -> Unit raise BufferError
@@ -120,17 +113,26 @@ pub fn BytesMut::view(Self) -> ArrayView[Byte]
 pub fn[T] BytesMut::with_spare_capacity(Self, Int32, (MutArrayView[Byte]) -> (Int32, T)) -> T raise BufferError
 pub fn[T] BytesMut::with_writable(Self, (MutArrayView[Byte]) -> T) -> T
 pub fn BytesMut::zeroed(Int32, max_capacity? : Int32) -> Self raise BufferError
+pub impl Buf for BytesMut
 pub impl BufMut for BytesMut
 pub impl Eq for BytesMut
 pub impl @debug.Debug for BytesMut
 
-pub struct SharedBytes {
-  storage : SharedStorage
-  start : Int32
-  end : Int32
-}
+type SegmentedBuf
+pub fn SegmentedBuf::advance(Self, Int32) -> Unit raise BufferError
+pub fn SegmentedBuf::chunk(Self) -> SharedBytes
+pub fn SegmentedBuf::copy_to(Self, MutArrayView[Byte]) -> Int32
+pub fn SegmentedBuf::copy_to_bytes(Self, Int32) -> SharedBytes raise BufferError
+pub fn SegmentedBuf::has_remaining(Self) -> Bool
+pub fn SegmentedBuf::new() -> Self
+pub fn SegmentedBuf::push(Self, SharedBytes) -> Unit raise BufferError
+pub fn SegmentedBuf::remaining(Self) -> Int32
+pub impl Buf for SegmentedBuf
+
+type SharedBytes
 pub fn SharedBytes::as_bytes_view(Self) -> BytesView
 pub fn SharedBytes::clone(Self) -> Self
+pub fn SharedBytes::copy_from_bytes(BytesView) -> Self
 pub fn SharedBytes::cursor(Self) -> BytesCursor
 pub fn SharedBytes::from_array(ArrayView[Byte]) -> Self
 pub fn SharedBytes::from_bytes(BytesView) -> Self
@@ -144,6 +146,8 @@ pub fn SharedBytes::split_at(Self, Int32) -> SharedBytesSplit raise BufferError
 pub fn SharedBytes::suffix(Self, Int32) -> Self raise BufferError
 pub fn SharedBytes::to_array(Self) -> Array[Byte]
 pub fn SharedBytes::to_bytes(Self) -> Bytes
+pub fn SharedBytes::to_mut(Self) -> BytesMut
+pub fn SharedBytes::try_join(Self, Self) -> Self?
 pub fn SharedBytes::unsafe_adopt_fixed_array(FixedArray[Byte], Int32, Int32) -> Self raise BufferError
 pub fn SharedBytes::view(Self) -> ArrayView[Byte]
 pub impl Compare for SharedBytes
@@ -151,17 +155,10 @@ pub impl Eq for SharedBytes
 pub impl Hash for SharedBytes
 pub impl @debug.Debug for SharedBytes
 
-pub struct SharedBytesSplit {
-  storage : SharedStorage
-  start : Int32
-  middle : Int32
-  end : Int32
-}
+type SharedBytesSplit
 pub fn SharedBytesSplit::into_parts(Self) -> (SharedBytes, SharedBytes)
 pub fn SharedBytesSplit::prefix(Self) -> SharedBytes
 pub fn SharedBytesSplit::suffix(Self) -> SharedBytes
-
-type SharedStorage
 
 // Type aliases
 
@@ -170,50 +167,52 @@ pub(open) trait Buf {
   fn remaining(Self) -> Int32
   fn chunk(Self) -> SharedBytes
   fn advance(Self, Int32) -> Unit raise BufferError
-  fn copy_to(Self, MutArrayView[Byte]) -> Int32
+  fn has_remaining(Self) -> Bool = _
+  fn copy_to(Self, MutArrayView[Byte]) -> Int32 = _
+  fn copy_to_bytes(Self, Int32) -> SharedBytes raise BufferError = _
   fn get_u8(Self) -> Byte raise BufferError = _
   fn get_i8(Self) -> Int32 raise BufferError = _
   fn get_u16_be(Self) -> UInt16 raise BufferError = _
   fn get_u16_le(Self) -> UInt16 raise BufferError = _
-  fn get_i16_be(Self) -> Int16 raise BufferError = _
-  fn get_i16_le(Self) -> Int16 raise BufferError = _
   fn get_u32_be(Self) -> UInt32 raise BufferError = _
   fn get_u32_le(Self) -> UInt32 raise BufferError = _
-  fn get_i32_be(Self) -> Int32 raise BufferError = _
-  fn get_i32_le(Self) -> Int32 raise BufferError = _
-  fn get_f32_be(Self) -> Float raise BufferError = _
-  fn get_f32_le(Self) -> Float raise BufferError = _
   fn get_u64_be(Self) -> UInt64 raise BufferError = _
   fn get_u64_le(Self) -> UInt64 raise BufferError = _
+  fn get_i16_be(Self) -> Int16 raise BufferError = _
+  fn get_i16_le(Self) -> Int16 raise BufferError = _
+  fn get_i32_be(Self) -> Int32 raise BufferError = _
+  fn get_i32_le(Self) -> Int32 raise BufferError = _
   fn get_i64_be(Self) -> Int64 raise BufferError = _
   fn get_i64_le(Self) -> Int64 raise BufferError = _
+  fn get_f32_be(Self) -> Float raise BufferError = _
+  fn get_f32_le(Self) -> Float raise BufferError = _
   fn get_f64_be(Self) -> Double raise BufferError = _
   fn get_f64_le(Self) -> Double raise BufferError = _
 }
 
 pub(open) trait BufMut {
   fn remaining_mut(Self) -> Int32
-  fn has_remaining_mut(Self) -> Bool = _
   fn reserve(Self, Int32) -> Unit raise BufferError
   fn put_byte(Self, Byte) -> Unit raise BufferError
   fn put_slice(Self, ArrayView[Byte]) -> Unit raise BufferError
+  fn put_bytes(Self, SharedBytes) -> Unit raise BufferError = _
   fn put_bytes_view(Self, BytesView) -> Unit raise BufferError = _
-  fn put_bytes(Self, SharedBytes) -> Unit raise BufferError
+  fn has_remaining_mut(Self) -> Bool = _
   fn put_i8(Self, Int32) -> Unit raise BufferError = _
   fn put_u16_be(Self, UInt16) -> Unit raise BufferError = _
   fn put_u16_le(Self, UInt16) -> Unit raise BufferError = _
-  fn put_i16_be(Self, Int16) -> Unit raise BufferError = _
-  fn put_i16_le(Self, Int16) -> Unit raise BufferError = _
   fn put_u32_be(Self, UInt32) -> Unit raise BufferError = _
   fn put_u32_le(Self, UInt32) -> Unit raise BufferError = _
-  fn put_i32_be(Self, Int32) -> Unit raise BufferError = _
-  fn put_i32_le(Self, Int32) -> Unit raise BufferError = _
-  fn put_f32_be(Self, Float) -> Unit raise BufferError = _
-  fn put_f32_le(Self, Float) -> Unit raise BufferError = _
   fn put_u64_be(Self, UInt64) -> Unit raise BufferError = _
   fn put_u64_le(Self, UInt64) -> Unit raise BufferError = _
+  fn put_i16_be(Self, Int16) -> Unit raise BufferError = _
+  fn put_i16_le(Self, Int16) -> Unit raise BufferError = _
+  fn put_i32_be(Self, Int32) -> Unit raise BufferError = _
+  fn put_i32_le(Self, Int32) -> Unit raise BufferError = _
   fn put_i64_be(Self, Int64) -> Unit raise BufferError = _
   fn put_i64_le(Self, Int64) -> Unit raise BufferError = _
+  fn put_f32_be(Self, Float) -> Unit raise BufferError = _
+  fn put_f32_le(Self, Float) -> Unit raise BufferError = _
   fn put_f64_be(Self, Double) -> Unit raise BufferError = _
   fn put_f64_le(Self, Double) -> Unit raise BufferError = _
   fn freeze(Self) -> SharedBytes

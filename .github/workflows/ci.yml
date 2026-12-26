@@ -1,0 +1,114 @@
+name: BufferUtils
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Also run the consumer outside the workspace against Mooncakes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MOONBIT_INSTALL_DEV: "1"
+  MOONBIT_INSTALL_VERSION: nightly
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install MoonBit on Unix
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Install MoonBit on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Check source, interfaces and documentation
+        run: |
+          moon version --all
+          rustc --version
+          moon fmt --check
+          moon fmt --check tests/compare.mbtx tests/coverage.mbtx
+          moon -C tests/consumer fmt --check
+          moon check --target all --deny-warn
+          moon info --target all
+          moon -C tests/consumer info --target all
+          git diff --exit-code
+          moon doc --frozen
+      - name: Exercise debug and optimized builds
+        run: |
+          moon test --target all --deny-warn
+          moon test --target native --release --deny-warn
+      - name: Compare an external consumer with bytes, std and Tokio
+        run: moon run tests/compare.mbtx --deny-warn
+      - name: Reinstall from Mooncakes and repeat the comparison
+        if: inputs.registry
+        run: |
+          cp -R tests/consumer "$RUNNER_TEMP/consumer"
+          moon -C "$RUNNER_TEMP/consumer" update
+          moon -C "$RUNNER_TEMP/consumer" tree
+          moon run tests/compare.mbtx --deny-warn -- "$RUNNER_TEMP/consumer"
+      - name: Rust source checks and MoonBit coverage
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --manifest-path tests/rust/Cargo.toml --check
+          cargo clippy --locked --manifest-path tests/rust/Cargo.toml -- -D warnings
+          moon coverage clean
+          moon test --target native --enable-coverage --deny-warn
+          moon run tests/coverage.mbtx --deny-warn
+
+  sanitize:
+    name: Sanitizer (${{ matrix.sanitizer }})
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: ["address,undefined", thread]
+    env:
+      ASAN_OPTIONS: halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      TSAN_OPTIONS: halt_on_error=1
+      SANITIZER: ${{ matrix.sanitizer }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install MoonBit
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Instrument MoonBit, Core and the native bindings
+        env:
+          MOON_CC: clang
+          CCC_OVERRIDE_OPTIONS: "+-fsanitize=${{ matrix.sanitizer }} +-fno-omit-frame-pointer"
+        run: |
+          moon version --all
+          moon test --target native --deny-warn
+      - name: Race close against real file and socket operations
+        run: |
+          clang -std=gnu11 -O1 -g -pthread -Wall -Wextra -Werror \
+            -fno-omit-frame-pointer "-fsanitize=$SANITIZER" -I "$HOME/.moon/include" \
+            tests/native.c src/native/*.c src/async_io/handles.c \
+            _build/native/debug/test/libruntime.a "$HOME/.moon/lib/libmoonbitrun.o" \
+            "$HOME/.moon/lib/libbacktrace.a" -lm -o _build/native-check
+          _build/native-check

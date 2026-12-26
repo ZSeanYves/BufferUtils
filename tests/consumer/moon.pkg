@@ -1,0 +1,13 @@
+import {
+  "ZSeanYves/bufferutils/buffer",
+  "ZSeanYves/bufferutils/io",
+  "ZSeanYves/bufferutils/async_io",
+  "ZSeanYves/bufferutils/native",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/encoding/hex",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
