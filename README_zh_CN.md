@@ -1,8 +1,10 @@
 # BufferUtils
 
-[English](README.md) · [API 文档](https://mooncakes.io/docs/ZSeanYves/bufferutils) · [跨平台 CI](https://github.com/ZSeanYves/BufferUtils/actions/workflows/ci.yml)
+[English](https://github.com/moonbit-community/BufferUtils/blob/main/README.md) · [API 文档](https://mooncakes.io/docs/ZSeanYves/bufferutils) · [跨平台 CI](https://github.com/moonbit-community/BufferUtils/actions/workflows/ci.yml)
 
 用 MoonBit 编解码二进制数据，解析分段到达的消息，在内存、文件和套接字之间传送字节。库只依赖 MoonBit Core，原生 I/O 直接调用操作系统。
+
+源码已移交至 [moonbit-community/BufferUtils](https://github.com/moonbit-community/BufferUtils)，请在[社区仓库反馈问题](https://github.com/moonbit-community/BufferUtils/issues)。Mooncakes 模块名和导入路径前缀仍为 `ZSeanYves/bufferutils`。
 
 | 包路径前缀为 `ZSeanYves/bufferutils/` | 适合场景 | 后端 |
 | --- | --- | --- |
@@ -13,7 +15,7 @@
 
 ## 解析分段到达的消息
 
-在模块目录执行 `moon add ZSeanYves/bufferutils@0.40.0`。把示例保存为 `frame_test.mbt`，在 `moon.pkg` 里添加以下导入。在应用源码中使用时去掉 `for "test"`。
+在模块目录执行 `moon add ZSeanYves/bufferutils@0.40.1`。把示例保存为 `frame_test.mbt`，在 `moon.pkg` 里添加以下导入。在应用源码中使用时去掉 `for "test"`。
 
 ```moonbit
 import {
@@ -95,4 +97,4 @@ async test "读到 EOF 后仍可回复" {
 
 ## 开发与验证
 
-[Rust 对照、基准、覆盖率与原生并发测试](https://github.com/ZSeanYves/BufferUtils/blob/main/tests/README.md) · [Apache 2.0 许可证](LICENSE)
+[Rust 对照、基准、覆盖率与原生并发测试](https://github.com/moonbit-community/BufferUtils/blob/main/tests/README.md) · [Apache 2.0 许可证](https://github.com/moonbit-community/BufferUtils/blob/main/LICENSE)

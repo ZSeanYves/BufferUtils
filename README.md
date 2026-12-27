@@ -1,10 +1,14 @@
 # BufferUtils
 
-[简体中文](README_zh_CN.md) · [API](https://mooncakes.io/docs/ZSeanYves/bufferutils) · [CI](https://github.com/ZSeanYves/BufferUtils/actions/workflows/ci.yml)
+[简体中文](https://github.com/moonbit-community/BufferUtils/blob/main/README_zh_CN.md) · [API](https://mooncakes.io/docs/ZSeanYves/bufferutils) · [CI](https://github.com/moonbit-community/BufferUtils/actions/workflows/ci.yml)
 
 Encode binary frames, parse fragmented input and move bytes between memory,
 files and sockets in MoonBit. The library depends only on MoonBit Core and,
 for native I/O, the host operating system.
+
+The source now lives at [moonbit-community/BufferUtils](https://github.com/moonbit-community/BufferUtils).
+Please [report issues there](https://github.com/moonbit-community/BufferUtils/issues).
+The Mooncakes module name and import prefix remain `ZSeanYves/bufferutils`.
 
 | Import under `ZSeanYves/bufferutils/` | Use it for | Targets |
 | --- | --- | --- |
@@ -15,7 +19,7 @@ for native I/O, the host operating system.
 
 ## Encode once, read in pieces
 
-Run `moon add ZSeanYves/bufferutils@0.40.0` in your module. For a
+Run `moon add ZSeanYves/bufferutils@0.40.1` in your module. For a
 `frame_test.mbt` file, put these imports in `moon.pkg`. Omit `for "test"`
 when using the library in application code.
 
@@ -149,6 +153,6 @@ can fault the process. Copy data first if the file can change.
 
 ## Development
 
-See the [verification guide](https://github.com/ZSeanYves/BufferUtils/blob/main/tests/README.md)
+See the [verification guide](https://github.com/moonbit-community/BufferUtils/blob/main/tests/README.md)
 for the Rust comparison, benchmarks, coverage and native race tests.
-Licensed under [Apache 2.0](LICENSE).
+Licensed under [Apache 2.0](https://github.com/moonbit-community/BufferUtils/blob/main/LICENSE).
